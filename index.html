@@ -800,11 +800,26 @@ function readFileB64(file){
   return attempt(3);
 }
 /* ---------- identity ---------- */
+function tgHashInitData(){
+  /* telegram.org script ধীর নেটে না এলেও Telegram hash-এ tgWebAppData পাঠায় */
+  try{
+    var h=String(location.hash||"").replace(/^#/,"");
+    if(!h) return "";
+    return new URLSearchParams(h).get("tgWebAppData")||"";
+  }catch(e){ return ""; }
+}
+function tgHashUser(){
+  try{
+    var raw=tgHashInitData(); if(!raw) return null;
+    var u=JSON.parse(new URLSearchParams(raw).get("user")||"null");
+    return (u&&u.id)?u:null;
+  }catch(e){ return null; }
+}
 function myIdentity(){
   try{
     var tg=window.Telegram&&window.Telegram.WebApp;
     if(tg){ tg.ready(); tg.expand(); }
-    var u=tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user;
+    var u=(tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user)||tgHashUser();
     if(u&&u.id) return { id:"tg_"+u.id, tgId:String(u.id), photo:u.photo_url||"",
       name:((u.first_name||"")+" "+(u.last_name||"")).trim()||"ইউজার", username:u.username||"" };
   }catch(e){}
@@ -3973,7 +3988,7 @@ function startApiReveal(isReset){
   if(!app||!app.keyId){ toast("API key পাওয়া যায়নি ভাই"); return; }
   if(S.apiKeyLoading) return;
   var tg=window.Telegram&&window.Telegram.WebApp;
-  var initData=tg&&tg.initData;
+  var initData=(tg&&tg.initData)||tgHashInitData();
   if(!initData){ S.apiKeyError="বট থেকে মিনি অ্যাপ খুললেই API key সরাসরি দেখা যাবে ভাই।"; render(); return; }
   if(!crypto.subtle||!crypto.subtle.generateKey){ S.apiKeyError="এই ব্রাউজারে key দেখা যাবে না — বটের ইনবক্সে দেখুন ভাই।"; render(); return; }
   S.apiKeyLoading=true; S.apiKeyError=""; render();
