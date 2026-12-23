@@ -15,16 +15,13 @@ window.__tgReady=new Promise(function(resolve){
   sc.async=true;
   sc.onload=function(){ try{ var tg=window.Telegram&&window.Telegram.WebApp; if(tg){tg.ready();tg.expand();} }catch(e){} fin(); }; sc.onerror=fin;
   setTimeout(fin,3000);
-  document.head.appendChild(sc);
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){document.head.appendChild(sc)});else document.head.appendChild(sc);
 });
 </script>
-<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-<noscript><link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
 <link rel="preconnect" href="https://vnlqhfikobekmbvoefup.supabase.co" crossorigin>
 <link rel="dns-prefetch" href="https://vnlqhfikobekmbvoefup.supabase.co">
-<link rel="preload" as="script" href="app.js?v=20261223g">
-<link rel="stylesheet" href="app.css?v=20261223g" media="print" onload="this.media='all'">
-<noscript><link rel="stylesheet" href="app.css?v=20261223g"></noscript>
+<link rel="stylesheet" href="app.css?v=20261223i" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="app.css?v=20261223i"></noscript>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{margin:0;font-family:'Hind Siliguri',system-ui,sans-serif;background:linear-gradient(160deg,#14102e 0%,#1d1445 45%,#0e1a3a 100%);color:#f4f1ff;min-height:100vh}
@@ -62,11 +59,21 @@ body{margin:0;font-family:'Hind Siliguri',system-ui,sans-serif;background:linear
 <div class="sbar"><i></i></div>
 <div class="sdots">লোড হচ্ছে<b>.</b><b>.</b><b>.</b></div>
 </div></div>
-<script>try{fetch("https://vnlqhfikobekmbvoefup.supabase.co/rest/v1/devstore_docs?select=data&collection=eq.devstore_settings&id=eq.main",{headers:{"apikey":"sb_publishable_-c7ZyFyJKTA4jIySN-kWUA_mzZUHPmE","Authorization":"Bearer sb_publishable_-c7ZyFyJKTA4jIySN-kWUA_mzZUHPmE"}}).then(function(r){return r.json()}).then(function(rows){var d=rows&&rows[0]&&rows[0].data;if(!d)return;if(!d.logo&&d.logoRef){var _h={"apikey":"sb_publishable_-c7ZyFyJKTA4jIySN-kWUA_mzZUHPmE","Authorization":"Bearer sb_publishable_-c7ZyFyJKTA4jIySN-kWUA_mzZUHPmE"};fetch("https://vnlqhfikobekmbvoefup.supabase.co/rest/v1/devstore_docs?select=data&collection=eq.devstore_files&id=eq."+encodeURIComponent(d.logoRef),{headers:_h}).then(function(r){return r.json()}).then(function(mr){var m=mr&&mr[0]&&mr[0].data;if(!m||!m.chunks)return;var jobs=[];for(var i=0;i<m.chunks;i++)jobs.push(fetch("https://vnlqhfikobekmbvoefup.supabase.co/rest/v1/devstore_docs?select=data&collection=eq.devstore_files&id=eq."+encodeURIComponent(d.logoRef+"__c"+i),{headers:_h}).then(function(r){return r.json()}));return Promise.all(jobs).then(function(ps){var v=ps.map(function(x){return (x&&x[0]&&x[0].data&&x[0].data.part)||""}).join("");if(v){var el=document.getElementById("splash-logo");if(el)el.innerHTML='<img src="'+v.replace(/"/g,"")+'">';try{localStorage.setItem("devstore_splash_logo",v)}catch(e){}}});}).catch(function(){});}if(d.logo){var el=document.getElementById("splash-logo");if(el)el.innerHTML='<img src="'+String(d.logo).replace(/"/g,"")+'">';try{localStorage.setItem("devstore_splash_logo",d.logo)}catch(e){}}if(d.appName){var n=document.getElementById("splash-name");if(n)n.textContent=d.appName;}}).catch(function(){});}catch(e){}</script>
 <script>try{var _sn=localStorage.getItem("devstore_splash_name");if(_sn&&_sn!=="ডেভেলপার স্টোর")document.getElementById("splash-name").textContent=_sn;var _st=localStorage.getItem("devstore_splash_title");if(_st)document.getElementById("splash-tag").textContent=_st;var _sl=localStorage.getItem("devstore_splash_logo");if(_sl)document.getElementById("splash-logo").innerHTML='<img src="'+_sl.replace(/"/g,"")+'">';}catch(e){}</script>
 <div id="nav"></div>
 <div id="modal"></div>
 <div id="toast"></div>
-<script src="app.js?v=20261223g" defer></script>
+<script>
+/* instant entry: cached store paints before app.js downloads; app.js replaces it */
+try{(function(){var c=JSON.parse(localStorage.getItem("devstore_cache")||"null");if(!c||!c.me)return;
+function esc(x){return String(x==null?"":x).replace(/[&<>"']/g,function(m){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]})}
+var me=c.me,prods=(c.sellProducts||[]).concat(c.products||[]);
+var cards=prods.slice(0,30).map(function(p){return '<div style="background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:12px 8px;text-align:center"><div style="font-size:30px">🛍️</div><div style="font-size:12.5px;font-weight:700;margin-top:6px;line-height:1.35">'+esc(p.title||p.name||"")+'</div><div style="color:#ffd76a;font-weight:800;font-size:13px;margin-top:4px">৳'+esc(p.price||"")+'</div></div>'}).join("");
+var photo="";try{var mp=JSON.parse(localStorage.getItem("devstore_my_photo")||"null");if(mp&&mp.id===me.id)photo=mp.photo||""}catch(e){}
+document.getElementById("app").innerHTML='<div style="padding-top:6px"><div style="display:flex;gap:12px;align-items:center;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);border-radius:18px;padding:14px">'+(photo?'<img src="'+photo.replace(/"/g,"")+'" style="width:54px;height:54px;border-radius:50%;object-fit:cover">':'<div style="width:54px;height:54px;border-radius:50%;background:linear-gradient(145deg,#7c3aed,#dc2626);display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:900">'+esc((me.name||"ই").trim()[0]||"ই")+'</div>')+'<div><div style="font-weight:900;font-size:17px">'+esc(me.name||"ইউজার")+'</div><div style="color:#ffd76a;font-weight:800">💰 Balance: ৳'+esc(me.balance||0)+'</div><div style="color:#b9b3e0;font-size:12px">লোড হচ্ছে…</div></div></div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px">'+cards+'</div></div>';
+})();}catch(e){}
+window.addEventListener("load",function(){var l=document.createElement("link");l.rel="stylesheet";l.href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap";document.head.appendChild(l);});
+</script>
+<script src="app.js?v=20261223i" defer></script>
 </body>
 </html>
