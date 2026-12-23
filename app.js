@@ -1,0 +1,4819 @@
+
+"use strict";
+var IS_ADMIN = /admin-/.test(location.pathname);
+var C = { settings:"devstore_settings", cats:"devstore_categories", products:"devstore_products",
+  files:"devstore_files", payments:"devstore_payments", users:"devstore_users",
+  deposits:"devstore_deposits", orders:"devstore_orders", sms:"devstore_sms",
+  messages:"devstore_messages", msgfiles:"devstore_msgfiles",
+  sellcats:"devstore_sellcats", sellproducts:"devstore_sellproducts", sellstock:"devstore_sellstock",
+  apiapps:"devstore_apiapps", apirequests:"devstore_apirequests", apireveals:"devstore_apireveals", licenses:"devstore_licenses" };
+var S = { settings:{}, cats:[], products:[], payments:[], users:[], deposits:[], orders:[],
+  sellCats:[], sellProducts:[], sellCatFilter:"all", sellEditId:null, sellStockFor:null, sellStockPieces:null, stockSheetOpen:false, stockSheetFor:null, stockSheetRows:null, buyKind:"dev", sellQty:1, sellFmt:"sheet", sellNewMode:"auto",
+  me:null, apiApp:null, apiApps:[], licenses:[], licTab:"pending", apiOpen:false, apiHidden:false, apiAdminTab:"pending", apiRevealId:"", apiKeyPlain:"", apiKeyPlainFor:"", apiKeyLoading:false, apiKeyError:"", page:((function(){var q=new URLSearchParams(location.search).get("page");return (q==="support"||q==="history"||q==="profile"||q==="deposit")?q:"home";})()), catFilter:"all", depMethod:null, depShot:"", buyOpt:"file", adminPage:"menu", editId:null, adminUserId:null, broadcasts:[] };
+var DEFAULT_SETTINGS = { appName:"𝐌𝐚𝐫𝐤𝐞𝐭𝐍𝐨𝐯𝐚 𝐒𝐭𝐨𝐫𝐞", logo:"", title:"ওয়েবসাইট • মিনি অ্যাপ • টেলিগ্রাম বট • অ্যাপ • টুলস, VPN - Proxy - Meil - এই জিনিসগুলো পাওয়া যাবে",
+  notice:"", noticeOn:true, noticeCover:"", covers:[], logoRef:"", coverRefs:[], depositVideoUrl:"", depositVideoFile:"", depositVideoFileName:"", depositOn:true, supportLink:"https://t.me/SmartBDOfficial_Admin",
+  supportText:"যেকোনো সমস্যা বা প্রশ্ন থাকলে সরাসরি আমাদের টেলিগ্রামে মেসেজ করুন। ডিপোজিট বা কেনাকাটা নিয়ে সমস্যা হলে TrxID / অর্ডারের তথ্য দিয়ে জানাবেন।",
+  autoDeposit:true, minDeposit:50, autoRejectMinutes:0, channelLink:"" };
+/* সাপোর্ট/চ্যানেল লিংক: শুধু @আইডি, শুধু আইডি, t.me/... বা পুরো লিংক — যেভাবেই দেওয়া হোক, সামনের https://t.me/ নিজে নিজে বসবে */
+function normTgLink(v){
+  var s=String(v==null?"":v).trim().replace(/\s+/g,"");
+  if(!s) return "";
+  var tg=s.match(/^tg:\/\/resolve\?domain=([A-Za-z0-9_]+)/i);
+  if(tg) return "https://t.me/"+tg[1];
+  if(/^https?:\/\//i.test(s)) return s.replace(/^https?:\/\/(www\.)?(telegram\.me|t\.me)\/@?/i,"https://t.me/");
+  s=s.replace(/^(www\.)?(telegram\.me|t\.me)\//i,"").replace(/^@+/,"").replace(/^\/+/, "");
+  return s?("https://t.me/"+s):"";
+}
+function normSettingsLinks(){
+  if(!S.settings) return;
+  if(S.settings.supportLink) S.settings.supportLink=normTgLink(S.settings.supportLink);
+  if(S.settings.channelLink) S.settings.channelLink=normTgLink(S.settings.channelLink);
+}
+var CAT_ICONS = {"ওয়েবসাইট":"🌐","মিনি অ্যাপ":"📱","অ্যাপস":"📲","টেলিগ্রাম বট":"🤖","টুলস":"🧰","কোডিং ফাইল":"💻"};
+
+/* ---------- Supabase REST (devstore_docs) ---------- */
+var SB = "https://vnlqhfikobekmbvoefup.supabase.co/rest/v1/devstore_docs";
+var SB_KEY = "sb_publishable_-c7ZyFyJKTA4jIySN-kWUA_mzZUHPmE";
+function sbFetch(qs,opts){
+  opts=opts||{};
+  var init={method:opts.method||"GET",headers:{"Content-Type":"application/json",
+    "apikey":SB_KEY,"Authorization":"Bearer "+SB_KEY}};
+  if(opts.prefer) init.headers["Prefer"]=opts.prefer;
+  if(opts.body!==undefined) init.body=JSON.stringify(opts.body);
+  return fetch(SB+(qs||""),init).then(function(r){
+    return r.text().then(function(t){
+      var j=[]; try{ j=t?JSON.parse(t):[]; }catch(_e){ if(!r.ok) throw new Error("সার্ভার এরর "+r.status+" — আবার চেষ্টা করুন ভাই"); }
+      if(!r.ok) throw new Error((j&&j.message)||("Supabase "+r.status));
+      return j;
+    });
+  });
+}
+function rowObj(row,fields){
+  var o={},d=row.data||{};
+  Object.keys(d).forEach(function(k){ if(!fields||fields.indexOf(k)>=0) o[k]=d[k]; });
+  o.id=row.id; o._ut=row.updated_at; return o;
+}
+function fsList(col){
+  var all=[],offset=0;
+  function page(){
+    return sbFetch("?select=id,data,updated_at&collection=eq."+encodeURIComponent(col)+
+      "&order=id.asc&limit=1000&offset="+offset).then(function(rows){
+      rows.forEach(function(r){all.push(rowObj(r));});
+      if(rows.length<1000) return all;
+      offset+=1000; return page();
+    });
+  }
+  return page();
+}
+function fsGet(col,id){
+  return sbFetch("?select=id,data,updated_at&collection=eq."+encodeURIComponent(col)+
+    "&id=eq."+encodeURIComponent(id)).then(function(rows){
+    return rows.length?rowObj(rows[0]):null;
+  });
+}
+function fsGetFields(col,id,fields){
+  return fsGet(col,id).then(function(d){
+    if(!d) return null;
+    var o={id:d.id,_ut:d._ut};
+    fields.forEach(function(f){ if(f in d) o[f]=d[f]; });
+    return o;
+  });
+}
+function fsPut(col,id,obj,maskFields,preconditionUt){
+  var clean={}; Object.keys(obj).forEach(function(k){
+    if(obj[k]!==undefined&&k!=="id"&&k!=="_ut") clean[k]=obj[k]; });
+  if(maskFields||preconditionUt){
+    return fsGet(col,id).then(function(existing){
+      if(!existing&&preconditionUt) throw new Error("CAS conflict");
+      var data={};
+      if(existing) Object.keys(existing).forEach(function(k){
+        if(k!=="id"&&k!=="_ut") data[k]=existing[k]; });
+      Object.keys(clean).forEach(function(k){data[k]=clean[k];});
+      var qs="?select=id,updated_at&collection=eq."+encodeURIComponent(col)+"&id=eq."+encodeURIComponent(id);
+      if(preconditionUt) qs+="&updated_at=eq."+encodeURIComponent(preconditionUt);
+      return sbFetch(qs,{method:"PATCH",prefer:"return=representation",
+        body:{data:data,updated_at:new Date().toISOString()}}).then(function(rows){
+        if(rows.length) return rows;
+        if(preconditionUt) throw new Error("CAS conflict");
+        return sbFetch("?select=id,updated_at",{method:"POST",prefer:"return=representation,resolution=merge-duplicates",
+          body:{collection:col,id:id,data:data}});
+      });
+    });
+  }
+  return sbFetch("?select=id,updated_at",{method:"POST",prefer:"return=representation,resolution=merge-duplicates",
+    body:{collection:col,id:id,data:clean}});
+}
+function fsQuery(col,field,value){
+  return sbFetch("?select=id,data,updated_at&collection=eq."+encodeURIComponent(col)+
+    "&data->>"+encodeURIComponent(field)+"=eq."+encodeURIComponent(value)+
+    "&limit=1000").then(function(rows){ return rows.map(function(r){return rowObj(r);}); });
+}
+function fsDelete(col,id){
+  return sbFetch("?collection=eq."+encodeURIComponent(col)+"&id=eq."+encodeURIComponent(id),
+    {method:"DELETE",prefer:"return=representation"});
+}
+function fsDeleteCas(col,id,ut){
+  return sbFetch("?collection=eq."+encodeURIComponent(col)+"&id=eq."+encodeURIComponent(id)+
+    "&updated_at=eq."+encodeURIComponent(ut),
+    {method:"DELETE",prefer:"return=representation"}).then(function(rows){
+    if(!rows.length) throw new Error("CAS conflict"); return rows; });
+}
+/* settings media (logo/covers) live in separate chunked file docs;
+   settings doc keeps only references so save stays small/fast */
+function putDataUrlChunked(ref,dataUrl){
+  var CH=100000,parts=[];
+  for(var i=0;i<dataUrl.length;i+=CH) parts.push(dataUrl.slice(i,i+CH));
+  if(!parts.length) parts=[""];
+  var step=Promise.resolve();
+  parts.forEach(function(part,i){ step=step.then(function(){ return fsPut(C.files,ref+"__c"+i,{part:part}); }); });
+  return step.then(function(){ return fsPut(C.files,ref,{kind:"dataurl",chunks:parts.length,size:dataUrl.length}); })
+    .then(function(){ return ref; });
+}
+function getDataUrlChunked(ref){
+  if(!ref) return Promise.resolve("");
+  return fsGet(C.files,ref).then(function(meta){
+    if(!meta||!meta.chunks) return "";
+    var jobs=[]; for(var i=0;i<meta.chunks;i++) jobs.push(fsGet(C.files,ref+"__c"+i));
+    return Promise.all(jobs).then(function(ps){ return ps.map(function(x){return (x&&x.part)||"";}).join(""); });
+  }).catch(function(){ return ""; });
+}
+function hydrateSettingsMedia(st){
+  if(!st) return Promise.resolve(st);
+  var jobs=[];
+  if(!st.logo&&st.logoRef) jobs.push(getDataUrlChunked(st.logoRef).then(function(v){ if(v) st.logo=v; }));
+  var refs=Array.isArray(st.coverRefs)?st.coverRefs:[];
+  var hasCover=Array.isArray(st.covers)&&st.covers.some(function(x){return x;});
+  if(!hasCover&&refs.some(function(x){return x;})){
+    jobs.push(Promise.all(refs.map(function(r){ return r?getDataUrlChunked(r):Promise.resolve(""); }))
+      .then(function(vals){ st.covers=vals; }));
+  }
+  return Promise.all(jobs).then(function(){ return st; });
+}
+function slimSettingsForStore(st){
+  var o=Object.assign({},st||{});
+  o.logo=""; o.noticeCover=""; o.covers=[];
+  return o;
+}
+/* balance change with compare-and-swap on updateTime: never wipes, retries on conflict */
+function changeBalance(uid,delta,allowNegative,reason,ref){
+  /* CAS balance change + permanent ledger record (devstore_ledger):
+     balance never changes silently, every delta is recorded. */
+  var tries=0;
+  function attempt(){
+    return fsGet(C.users,uid).then(function(u){
+      if(!u) throw new Error("ইউজার পাওয়া যায়নি");
+      var before=Math.round((u.balance||0)*100)/100;
+      var nb=Math.round((before+delta)*100)/100;
+      if(!allowNegative&&nb<0) throw new Error("ব্যালেন্স কম আছে");
+      return fsPut(C.users,uid,{balance:nb},["balance"],u._ut).then(function(){
+        return fsPut("devstore_ledger",uid2("led"),{uid:uid,delta:Math.round(delta*100)/100,
+          before:before,after:nb,reason:reason||"balance-change",ref:String(ref||""),
+          createdAt:new Date().toISOString()}).catch(function(){}).then(function(){ return nb; });
+      }).catch(function(e){ if(++tries<5) return attempt(); throw e; });
+    });
+  }
+  return attempt();
+}
+
+/* ---------- helpers ---------- */
+function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
+function taka(n){ n=Number(n||0); return "৳"+n.toLocaleString("en-IN",{maximumFractionDigits:2}); }
+function uid2(p){ return p+"_"+Date.now().toString(36)+Math.random().toString(36).slice(2,8); }
+function toast(msg){ var t=document.getElementById("toast"); t.innerHTML='<div class="toast">'+esc(msg)+"</div>";
+  setTimeout(function(){ t.innerHTML=""; },3400); }
+function errText(e){ return (e&&e.message)?e.message:"আবার চেষ্টা করুন ভাই, ইন্টারনেট চেক করুন"; }
+function fmtDate(iso){ if(!iso) return ""; var d=new Date(iso); if(isNaN(d)) return "";
+  return d.toLocaleString("bn-BD",{day:"numeric",month:"short",hour:"numeric",minute:"2-digit"}); }
+function statusBadge(st){
+  if(st==="approved") return '<span class="badge b-ok">✅ অ্যাপ্রুভ হয়েছে</span>';
+  if(st==="delivered"||st==="done") return '<span class="badge b-ok">✅ সফল</span>';
+  if(st==="rejected") return '<span class="badge b-rej">❌ রিজেক্ট হয়েছে</span>';
+  if(st==="pending-live") return '<span class="badge b-pend">⏳ লাইভের অপেক্ষায়</span>';
+  if(st==="pending-delivery") return '<span class="badge b-pend">⏳ ডেলিভারির অপেক্ষায়</span>';
+  return '<span class="badge b-pend">⏳ পেন্ডিং</span>';
+}
+/* ---------- ভয়েস গাইড (সব বাটনে, টেলিগ্রাম-স্টাইল প্লেয়ার) ---------- */
+/* প্রতি অ্যাপ-খোলায় সাউন্ড বন্ধ থেকে শুরু: আগের সেভ করা পছন্দ উপেক্ষা/মুছে ফেলা হয়।
+   এই সেশনে ইউজার নিজে ▶ প্লে বা 🔊 চালু ট্যাপ করলেই শুধু ভয়েস বাজবে। */
+var _soundSession=false;
+try{ localStorage.removeItem("devstore_sound"); localStorage.removeItem("devstore_sound2"); }catch(e){}
+function soundOn(){ return _soundSession===true; }
+function setSound(on){ _soundSession=!!on;
+  try{ localStorage.removeItem("devstore_sound"); localStorage.removeItem("devstore_sound2"); }catch(e){} }
+function shopName(){ return (S.settings&&S.settings.appName)||"ডেভেলপার স্টোর"; }
+var VOICE_TEXTS={
+ home:"{shop}ে স্বাগতম। এটা হোম পেজ। উপরে আপনার প্রোফাইল আর ব্যালেন্স দেখা যাচ্ছে। নিচে ক্যাটাগরি বেছে নিন। অ্যাকাউন্ট, ভিপিএন, ওয়েবসাইট, মিনি অ্যাপ, টেলিগ্রাম বট, টুলস আর কোডিং ফাইল, সব ধরনের প্রোডাক্টই এখানে পাবেন। পছন্দের প্রোডাক্টে ট্যাপ করুন। ব্যালেন্সে টাকা না থাকলে আগে ডিপোজিট করুন। ধন্যবাদ!",
+ deposit:"{shop}, ডিপোজিট পেজে স্বাগতম। ব্যালেন্সে টাকা থাকলে অ্যাকাউন্ট, ভিপিএনসহ সব ধরনের প্রোডাক্ট কিনতে পারবেন। প্রথমে বিকাশ বা নগদ মাধ্যম সিলেক্ট করুন, নম্বর কপি করে টাকা পাঠান, তারপর পরিমাণ, ট্রানজেকশন আইডি আর স্ক্রিনশট দিয়ে জমা দিন। আপনার ডিপোজিট পেন্ডিং থাকবে, অপেক্ষা করুন। যাচাই হলেই টাকা ব্যালেন্সে যোগ হবে। ধন্যবাদ!",
+ history:"{shop}, এটা আপনার হিস্ট্রি পেজ। এখানে সব ডিপোজিট আর কেনাকাটার হিসাব দেখতে পাবেন। চলমান বা পেন্ডিং আগে দেখাবে, পুরাতন হিস্ট্রি বাটনে আগের সব হিস্ট্রি পাবেন। কেনা প্রোডাক্ট বটের ইনবক্সে পাবেন, হিস্ট্রিতেও তার হিসাব থাকবে। ধন্যবাদ!",
+ support:"{shop}, সাপোর্ট পেজে স্বাগতম। যেকোনো সমস্যা হলে টেলিগ্রাম সাপোর্ট আইডিতে মেসেজ করুন। আমাদের টেলিগ্রাম চ্যানেলে অবশ্যই জয়েন করুন, সব আপডেট সবার আগে ওখানেই পাবেন। ধন্যবাদ!",
+ profile:"{shop}, এটা আপনার প্রোফাইল পেজ। উপরে ছবি, নাম, আইডি নম্বর আর ভেরিফাইড লোগো আছে। এখানে ব্যালেন্স, মোট ডিপোজিট আর মোট কেনাকাটার হিসাব পাবেন। নিচে কেনা প্রোডাক্টের হিসাবও দেখতে পাবেন। ধন্যবাদ!",
+ category:"{shop}। আপনি একটা ক্যাটাগরি বেছে নিয়েছেন। নিচে ওই ক্যাটাগরির প্রোডাক্টগুলো দেখা যাচ্ছে। পছন্দের প্রোডাক্টে ট্যাপ করলেই দাম আর বিস্তারিত দেখতে পাবেন।",
+ product:"{shop}। আপনি একটা প্রোডাক্ট খুলেছেন। শুধু কোডিং ফাইল কিনলে ফাইলটা সঙ্গে সঙ্গে পেয়ে যাবেন। হোস্টসহ লাইভ নিলে রিকোয়েস্ট পাঠান, আমরা লাইভ করে হিস্ট্রিতে লিংক দিয়ে দেবো। ব্যালেন্স কম থাকলে আগে ডিপোজিট করুন।",
+ sellcategory:"{shop}। আপনি একটা অ্যাকাউন্ট ক্যাটাগরি বেছে নিয়েছেন। নিচে ওই ক্যাটাগরির অ্যাকাউন্টগুলো দেখা যাচ্ছে, প্রতি পিসের রেট আর স্টকসহ। পছন্দের অ্যাকাউন্টে ট্যাপ করলেই দাম আর বিস্তারিত দেখতে পাবেন।",
+ sellproduct:"{shop}। আপনি একটা অ্যাকাউন্ট খুলেছেন। এখানে প্রতি পিসের রেট, স্টক আর কত পিস নিতে পারবেন, সব দেখা যাচ্ছে। কত পিস নিবেন বেছে নিন, তারপর গুগল শিট ফাইলে নাকি টেক্সট আকারে নিবেন, সেটা বাছুন। কিনলেই অ্যাকাউন্ট বটের ইনবক্সে চলে যাবে। ব্যালেন্স কম থাকলে আগে ডিপোজিট করুন।"
+};
+var VOICE_FILES={home:"home-body.mp3",deposit:"deposit-body.mp3",history:"history-body.mp3",
+ support:"support-body.mp3",profile:"profile-body.mp3",category:"category-body.mp3",product:"product-body.mp3",
+ sellcategory:"sellcategory-body.mp3",sellproduct:"sellproduct-body.mp3"};
+var VOICE_DUR={home:22,deposit:22,history:18,support:14,profile:15,category:11,product:15,sellcategory:14,sellproduct:22};
+var DEFAULT_SHOP="ডেভেলপার স্টোর", _vIntro=null; /* নাম বদলালে watcher নতুন নামের intro অডিও Firebase-এ বানিয়ে দেয় */
+function voiceText(key){ return (VOICE_TEXTS[key]||"").replace("{shop}",shopName()); }
+function pickBnVoice(){
+  try{
+    var vs=window.speechSynthesis.getVoices()||[];
+    var bn=vs.filter(function(v){ return /^bn/i.test(v.lang||""); });
+    if(!bn.length) return null;
+    var male=bn.filter(function(v){ return /male|পুরুষ/i.test(v.name||"")&&!/female/i.test(v.name||""); });
+    return male[0]||bn[0];
+  }catch(e){ return null; }
+}
+var _vAudio=null,_vKey="",_vPending=false,_vStage=0,_vIntroDur=1.5;
+function vAudio(){
+  if(!_vAudio){ _vAudio=new Audio(); _vAudio.preload="auto";
+    _vAudio.addEventListener("timeupdate",syncVoicePlayer);
+    _vAudio.addEventListener("play",syncVoicePlayer);
+    _vAudio.addEventListener("pause",syncVoicePlayer);
+    _vAudio.addEventListener("ended",function(){
+      if(!soundOn()){ _vStage=0; _vPending=false; syncVoicePlayer(); return; }
+      if(_vStage===0&&_vKey){ _vStage=1; _vAudio.src=VOICE_FILES[_vKey]; var pr=_vAudio.play(); if(pr&&pr.catch)pr.catch(function(){}); }
+      else { _vStage=0; try{_vAudio.currentTime=0;}catch(e){} }
+      syncVoicePlayer(); });
+    _vAudio.addEventListener("loadedmetadata",syncVoicePlayer);
+  }
+  return _vAudio;
+}
+function fmtDur(sec){ sec=Math.max(0,Math.round(sec||0)); var m=Math.floor(sec/60),x=sec%60; return (m<10?"0":"")+m+":"+(x<10?"0":"")+x; }
+function waveBars(key){
+  var h="",seed=7; for(var i=0;i<key.length;i++) seed+=key.charCodeAt(i);
+  for(var j=0;j<16;j++){ seed=(seed*31+17)%97; var ht=3+(seed%11);
+    h+='<i style="height:'+ht+'px"></i>'; }
+  return h;
+}
+function voicePlayerHtml(key){
+  return '<div class="vplayer" data-vplayer="'+key+'">'+
+    '<button class="vplay" data-act="voiceplay" data-v="'+key+'" aria-label="ভয়েস শুনুন">▶</button>'+
+    '<div class="vwave">'+waveBars(key)+'</div>'+
+    '<div class="vtime">'+fmtDur(VOICE_DUR[key]||0)+'</div>'+
+    '<button class="vsound" data-act="soundtoggle" aria-label="সাউন্ড চালু বন্ধ">'+(soundOn()?"🔊 চালু":"🔇 বন্ধ")+'</button></div>';
+}
+function syncVoicePlayer(){
+  var a=_vAudio; if(!a) return;
+  document.querySelectorAll("[data-vplayer]").forEach(function(el){
+    var key=el.getAttribute("data-vplayer"), mine=(key===_vKey);
+    var btn=el.querySelector(".vplay"), tm=el.querySelector(".vtime");
+    var dur=VOICE_DUR[key]||0;
+    var cur=mine?((_vStage===1?_vIntroDur:0)+(a.currentTime||0)):0;
+    if(btn) btn.textContent=(mine&&!a.paused&&!a.ended)?"❚❚":"▶";
+    if(tm) tm.textContent=fmtDur(mine&&cur>0?cur:dur);
+    var bars=el.querySelectorAll(".vwave i"), n=bars.length;
+    var on=mine&&dur>0?Math.round(n*Math.min(1,cur/dur)):0;
+    bars.forEach(function(b,i){ b.classList.toggle("on",i<on); });
+  });
+}
+function introSrc(){
+  if(_vIntro&&_vIntro.generatedFor===shopName()&&_vIntro.data) return "data:audio/mpeg;base64,"+_vIntro.data;
+  if(shopName()===DEFAULT_SHOP) return "intro-voice.mp3";
+  return null; /* নতুন নামের intro এখনো তৈরি হয়নি: ফোনের TTS দিয়ে নামটা বলবে */
+}
+function playBody(key){
+  if(!soundOn()) return;
+  var a=vAudio(); _vStage=1; a.src=VOICE_FILES[key];
+  var pr=a.play();
+  if(pr&&pr.then) pr.then(function(){ _vPending=false; syncVoicePlayer(); })
+    .catch(function(){ _vPending=true; speakVoiceTTS(key); });
+  syncVoicePlayer();
+}
+function playVoice(key,restart){
+  if(IS_ADMIN||!VOICE_FILES[key]) return false;
+  if(!soundOn()) return false;
+  try{ if("speechSynthesis" in window) window.speechSynthesis.cancel(); }catch(e){}
+  try{
+    var a=vAudio();
+    if(!restart&&_vKey===key&&a.src&&a.paused&&!a.ended&&a.currentTime>0){
+      var pr=a.play(); if(pr&&pr.catch)pr.catch(function(){});
+      syncVoicePlayer(); return true;
+    }
+    _vKey=key; _vStage=0; _vPending=true;
+    var intro=introSrc();
+    if(intro){
+      a.src=intro;
+      var pr2=a.play();
+      if(pr2&&pr2.then) pr2.then(function(){ _vPending=false; syncVoicePlayer(); })
+        .catch(function(){ _vPending=true; speakVoiceTTS(key); });
+    }else{
+      /* intro তৈরি হওয়ার আগ পর্যন্ত: TTS-এ শুধু নতুন নামটা, তারপর আসল ভয়েস */
+      var done=false, go=function(){ if(!done){ done=true; playBody(key); } };
+      try{
+        var u=new SpeechSynthesisUtterance(shopName()+"।");
+        u.lang="bn-BD"; u.rate=0.95; u.pitch=0.85;
+        var v=pickBnVoice(); if(v)u.voice=v;
+        u.onend=go; u.onerror=go;
+        window.speechSynthesis.speak(u);
+        setTimeout(go,3000);
+      }catch(e){ go(); }
+    }
+    syncVoicePlayer();
+    return true;
+  }catch(e){ return speakVoiceTTS(key); }
+}
+function toggleVoice(key){
+  setSound(true); /* ▶ প্লে ট্যাপ = এই সেশনে চালু */
+  var a=vAudio();
+  if(_vKey===key&&a.src&&!a.paused&&!a.ended){ a.pause(); syncVoicePlayer(); render(); return; }
+  if(_vKey===key&&a.src&&a.currentTime>0&&!a.ended){ playVoice(key,false); render(); return; }
+  playVoice(key,true); render();
+}
+function speakVoiceTTS(key){
+  if(!soundOn()||!("speechSynthesis" in window)) return false;
+  try{
+    var synth=window.speechSynthesis;
+    if(synth.speaking||synth.pending) synth.cancel();
+    var parts=voiceText(key).split("। ").filter(function(x){return x.trim();});
+    var v=pickBnVoice();
+    parts.forEach(function(part){
+      var u=new SpeechSynthesisUtterance(part.trim()+"।");
+      u.lang="bn-BD"; u.rate=0.95; u.pitch=0.85;
+      if(v) u.voice=v;
+      synth.speak(u);
+    });
+    try{ synth.resume(); }catch(e){}
+    return true;
+  }catch(e){ return false; }
+}
+function stopAllVoice(){
+  _vPending=false;
+  try{ if(_vAudio) _vAudio.pause(); }catch(e){}
+  try{ if("speechSynthesis" in window) window.speechSynthesis.cancel(); }catch(e){}
+  syncVoicePlayer();
+}
+function speakDepositVoice(){ return playVoice("deposit",true); }
+function speakSupportVoice(){ return playVoice("support",true); }
+function enterDepositVoice(){ playVoice("deposit",true); }
+function enterSupportVoice(){ playVoice("support",true); }
+function stopDepositVoice(){ if(_vKey==="deposit") stopAllVoice(); }
+function stopSupportVoice(){ if(_vKey==="support") stopAllVoice(); }
+try{ if("speechSynthesis" in window) window.speechSynthesis.onvoiceschanged=function(){ pickBnVoice(); }; }catch(e){}
+function catName(id){ var c=S.cats.filter(function(x){return x.id===id;})[0]; return c?c.name:""; }
+function catIcon(id){ var c=S.cats.filter(function(x){return x.id===id;})[0]; return c?(c.icon||"📦"):"📦"; }
+function compressImage(file,maxDim,quality){
+  return new Promise(function(resolve,reject){
+    function draw(src,w,h){
+      var sc=Math.min(1,maxDim/Math.max(w,h));
+      var cv=document.createElement("canvas"); cv.width=Math.max(1,Math.round(w*sc)); cv.height=Math.max(1,Math.round(h*sc));
+      cv.getContext("2d").drawImage(src,0,0,cv.width,cv.height);
+      resolve(cv.toDataURL("image/jpeg",quality));
+    }
+    function fail(){ readFileB64(file).then(function(b64){
+        var img=new Image();
+        img.onload=function(){ draw(img,img.width,img.height); };
+        img.onerror=function(){ reject(new Error("ছবিটা পড়া যায়নি ভাই — ছবিটা আবার বাছাই করে সেভ করুন, JPG বা PNG দিন")); };
+        img.src="data:"+(file.type||"image/jpeg")+";base64,"+b64;
+      }).catch(function(){ reject(new Error("ছবিটা পড়া যায়নি ভাই — ছবিটা আবার বাছাই করে সেভ করুন, JPG বা PNG দিন")); }); }
+    if(window.createImageBitmap){
+      createImageBitmap(file).then(function(bm){ draw(bm,bm.width,bm.height); }).catch(function(){
+        var img=new Image(),url=URL.createObjectURL(file);
+        img.onload=function(){ URL.revokeObjectURL(url); draw(img,img.width,img.height); };
+        img.onerror=function(){ URL.revokeObjectURL(url); fail(); }; img.src=url;
+      });
+    }else{
+      var img2=new Image(),url2=URL.createObjectURL(file);
+      img2.onload=function(){ URL.revokeObjectURL(url2); draw(img2,img2.width,img2.height); };
+      img2.onerror=function(){ URL.revokeObjectURL(url2); fail(); }; img2.src=url2;
+    }
+  });
+}
+function _bufToB64(buf){ var u=new Uint8Array(buf),out="",CH=32768;
+  for(var i=0;i<u.length;i+=CH) out+=String.fromCharCode.apply(null,u.subarray(i,i+CH));
+  return btoa(out); }
+function readFileB64(file){
+  function viaReader(){ return new Promise(function(resolve,reject){
+    var r=new FileReader();
+    r.onload=function(){ resolve(String(r.result).split(",")[1]||""); };
+    r.onerror=function(){reject(new Error("ফাইলটা পড়া যায়নি ভাই"));};
+    r.onabort=function(){reject(new Error("ফাইলটা পড়া যায়নি ভাই"));};
+    try{ r.readAsDataURL(file); }catch(e){ reject(e); }
+  }); }
+  function attempt(n){
+    var first=(file&&file.arrayBuffer)?file.arrayBuffer().then(_bufToB64):viaReader();
+    return first.catch(function(){ return viaReader(); }).catch(function(e){
+      if(n>1) return new Promise(function(r){setTimeout(r,600);}).then(function(){return attempt(n-1);});
+      throw new Error("ফাইলটা পড়া যায়নি ভাই — ফাইলটা আবার বাছাই করে সেভ করুন");
+    });
+  }
+  return attempt(3);
+}
+/* ---------- identity ---------- */
+function tgHashInitData(){
+  /* telegram.org script ধীর নেটে না এলেও Telegram hash-এ tgWebAppData পাঠায় */
+  try{
+    var h=String(location.hash||"").replace(/^#/,"");
+    if(!h) return "";
+    return new URLSearchParams(h).get("tgWebAppData")||"";
+  }catch(e){ return ""; }
+}
+function tgHashUser(){
+  try{
+    var raw=tgHashInitData(); if(!raw) return null;
+    var u=JSON.parse(new URLSearchParams(raw).get("user")||"null");
+    return (u&&u.id)?u:null;
+  }catch(e){ return null; }
+}
+function myIdentity(){
+  try{
+    var tg=window.Telegram&&window.Telegram.WebApp;
+    if(tg){ tg.ready(); tg.expand(); }
+    var u=(tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user)||tgHashUser();
+    if(u&&u.id) return { id:"tg_"+u.id, tgId:String(u.id), photo:u.photo_url||"",
+      name:((u.first_name||"")+" "+(u.last_name||"")).trim()||"ইউজার", username:u.username||"" };
+  }catch(e){}
+  var gid=localStorage.getItem("devstore_gid");
+  if(!gid){ gid="g_"+Math.random().toString(36).slice(2,12); localStorage.setItem("devstore_gid",gid); }
+  return { id:gid, tgId:"", photo:"", name:localStorage.getItem("devstore_name")||"", username:"" };
+}
+function mergeGuestIntoTg(idn){
+  /* বট দিয়ে ঢুকলে আগের গেস্ট ব্যালেন্স হারাবে না: একবারই যোগ হবে (mergedInto চিহ্ন), গেস্ট ডেটা মোছা হয় না */
+  if(!idn.tgId) return Promise.resolve();
+  var gid=null; try{ gid=localStorage.getItem("devstore_gid"); }catch(e){}
+  if(!gid||gid===idn.id) return Promise.resolve();
+  return fsGet(C.users,gid).then(function(g){
+    if(!g||g.mergedInto===idn.id||!(Number(g.balance)>0)) return;
+    return changeBalance(idn.id,Number(g.balance),true,"guest-merge",gid).then(function(){
+      return fsPut(C.users,gid,{mergedInto:idn.id,balance:0},["mergedInto","balance"]);
+    });
+  }).catch(function(){});
+}
+function ensureMe(){
+  var idn=myIdentity();
+  return fsGet(C.users,idn.id).then(function(u){
+    if(!u){
+      u={ name:idn.name||"", username:idn.username, tgId:idn.tgId, photo:idn.photo||"", balance:0, banned:false,
+          createdAt:new Date().toISOString(), lastSeen:new Date().toISOString() };
+      return fsPut(C.users,idn.id,u).then(function(){ u.id=idn.id; S.me=u; });
+    }
+    S.me=u;
+    var patch={}; var _ls=u.lastSeen?Date.parse(u.lastSeen):0;
+    if(!_ls||Date.now()-_ls>21600000) patch.lastSeen=new Date().toISOString();
+    if(idn.name&&idn.name!==u.name) patch.name=idn.name;
+    if(idn.username&&idn.username!==u.username) patch.username=idn.username;
+    if(idn.photo&&idn.photo!==u.photo) patch.photo=idn.photo;
+    if(idn.tgId&&idn.tgId!==u.tgId) patch.tgId=idn.tgId;
+    Object.assign(S.me,patch);
+    if(!Object.keys(patch).length) return Promise.resolve();
+    return fsPut(C.users,idn.id,patch,Object.keys(patch)).catch(function(){});
+  });
+}
+
+
+/* ---------- offline/quota fallback cache (2026-12-19) ---------- */
+var SEED_CATALOG={"settings": {"appName": "𝐌𝐚𝐫𝐤𝐞𝐭𝐍𝐨𝐯𝐚 𝐃𝐞𝐯𝐞𝐥𝐨𝐩𝐞𝐫 𝐒𝐭𝐨𝐫𝐞", "entryAd": false, "supportLink": "https://t.me/SmartBDOfficial_Admin", "notice": "📢 𝐌𝐚𝐫𝐤𝐞𝐭𝐍𝐨𝐯𝐚 𝐃𝐞𝐯𝐞𝐥𝐨𝐩𝐞𝐫 𝐒𝐭𝐨𝐫𝐞-এ স্বাগতম! 🎁 নতুন  আর অফারের সব আপডেট পেতে টেলিগ্রাম চ্যানেলে জয়েন করুন। যেকোনো সমস্যায় সাপোর্ট আইডিতে মেসেজ করুন, আমরা আছি আপনার পাশে! ❤️", "sellMinQty": 1, "autoRejectMinutes": 1, "title": "ওয়েবসাইট • মিনি অ্যাপ • টেলিগ্রাম বট • অ্যাপ ° টুলস", "hostedFields": "আপনার নাম\nমোবাইল নম্বর *\nওয়েবসাইট/অ্যাপের নাম *\nডোমেইন নাম (থাকলে)\nবিস্তারিত তথ্য\nডকুমেন্ট/ছবি (ছবি)", "adDailyLimit": 20, "adReward": 0.3, "channelLink": "https://t.me/MarKetNovaBD", "binanceRate": 127, "minDeposit": 50, "noticeOn": true, "supportText": "যেকোনো সমস্যা বা প্রশ্ন থাকলে সরাসরি আমাদের টেলিগ্রামে মেসেজ করুন। ডিপোজিট বা কেনাকাটা নিয়ে সমস্যা হলে TrxID / অর্ডারের তথ্য দিয়ে জানাবেন।", "autoDeposit": true, "adsEnabled": false, "id": "main"}, "cats": [{"icon": "🤖", "active": true, "sort": 3, "name": "টেলিগ্রাম বট", "id": "cat_bot"}, {"active": true, "icon": "💻", "sort": 5, "name": "কোডিং ফাইল", "id": "cat_code"}, {"icon": "📱", "active": true, "name": "মিনি অ্যাপ", "sort": 2, "id": "cat_miniapp"}, {"sort": 4, "name": "টুলস", "icon": "🧰", "active": true, "id": "cat_tools"}, {"name": "ওয়েবসাইট", "active": true, "sort": 1, "icon": "🌐", "id": "cat_website"}], "products": [{"desc": "মিনি অ্যাপ অনেক কাজেই ইউজ করতে পারবেন", "title": "Mini bot", "hasFile": true, "active": true, "image": "", "fileName": "file.txt", "priceHost": 500, "sort": 1, "priceFile": 500, "categoryId": "cat_miniapp", "id": "prod_mxsra4y4dplt2l"}], "payments": [{"name": "Binance", "enabled": false, "logo": "", "number": "", "sort": 4, "id": "binance"}, {"enabled": true, "name": "বিকাশ (bKash)", "sort": 1, "number": "01317185327", "logo": "data:image/jpeg;base64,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", "id": "bkash"}, {"enabled": true, "sort": 2, "logo": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAEsASwDASIAAhEBAxEB/8QAHQABAAICAwEBAAAAAAAAAAAAAAYHBQgBAwQCCf/EAFMQAAEDAwEEAwgOCAMGBQUAAAEAAgMEBREGBxIhMUFRYRMicXKBkaGxCBQXMjdCUlVikpSzwdIVIzM0U3Oy0TXh8BYkgoOToiVDVGPCJjZEdKP/xAAbAQEAAwEBAQEAAAAAAAAAAAAABAUGAwIHAf/EAD8RAAEDAgMDCQMKBwADAAAAAAEAAgMEEQUhMRJBUQYTImFxkbHB0VKBoRQVMzRCU4KSsuEjJDI1Q3LwYsLx/9oADAMBAAIRAxEAPwDVRcgZRoyeCtzYVsirNodxNXXd0pdP0z8Tzt4Oldz7nH29Z6B2lEUP0HoDUOt7n7U0/QumDSO6zu72KLxndHg59i2e0L7GGxUEUVRq2slulX750EBMUAPVn3zvDkeBXrpuwWzTdqhttkooaOih95FEMDwk8ye08VlMIii9m0BpSzMa226dtUGBjeFM1zvrEEnzqSxRMhaGxMaxo5BowAvtEREREREREREREREREREREREREREREREREREREREREREREREREREIyOKIiLH3Cy225NLbhbqOqB4fr4WyesKv9VbDNCahjdvWaO3z44TUB7iQevA70+UK0ERFpRtM9jjf9PRzVmm5f03b2De7mG7tSwdPecn46xx7FQ80L4XObK0tc0lrmkYII5ghfqdgKktumxGg1rS1F2sUMVHqNgL8jDWVf0X9Ad1O8/YRaMovXdKGottwqKKtgkp6qBxZJFIMOY4cwQvIiKW7MdHVmuNY0VlowWiV2/NLjhFEPfO83LtIX6J6ZsdDpyxUVptUPcaKkjEcbM8cdZ6yTkk9ZVE+w60jHQaUrdTVEIFZcpDDC5w4tgYcHHhdnPihbFDkiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIi655mQMc+VzWMaMlzjgLyUN2oq97mUlTFK5vMNdxXgyNBDScyvQa4guAyC96IOSL2vKIuCcLpnq4YMd2lijB+W8BfhNtUAvkF3osY+/WpnvrlQg/z2/wB16qStp6uPfpZopmfKjcHD0LyHtJsCvbo3tF3AhelERe14RERERERERERERERERCMoiIta/ZZ7M2XG2v1jaIiK2kYG17W/+ZEOAf4W8B4PAtQd0r9Sq6jgrqSopauJs1POwxyxu5PaRgg+EFfm7tG02dI64vFkk3i2kqHNicebozxYfMQiL9A9mNrbZtn+naBrQ3uNBEHAD4xaC70kqTr4hibFGxjBhrBugdi+0REREREREREREREREREREREReK63KktdI+qr6mKnp2DJfI4Af5+BL2X61pcbNFyvblY69XSmtVI6epfjoa0c3HqAXVJeqZlnbcnueyncwPbvtLXHPLgePHtVVXq6z3etdUTkgcmM6GDqCqMVxRtEzZZm86eqsaDD3VLzt5NGvou+/wB9q7xNmV25Tg5ZCDwHh6yvFbayWgroaqA4fG7OOsdI8y8y4IzzWGfUSPk51xu7ita2GNjObaOjwV4UVdBVUEVVG8dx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", "number": "01317185327", "name": "নগদ (Nagad)", "id": "nagad"}, {"sort": 3, "logo": "", "number": "", "name": "রকেট (Rocket)", "enabled": false, "id": "rocket"}], "sellCats": [{"name": "VPN", "active": true, "sellBotCatId": 26, "sort": 1, "importedFromSellBot": true, "icon": "🛡️", "id": "sellcat_26"}, {"importedFromSellBot": true, "sellBotCatId": 28, "active": true, "icon": "📧", "sort": 2, "name": "Hotmeil", "id": "sellcat_28"}, {"sellBotCatId": 30, "active": true, "importedFromSellBot": true, "sort": 3, "icon": "📧", "name": "Outlook", "id": "sellcat_30"}, {"icon": "🌐", "sort": 4, "importedFromSellBot": true, "active": true, "sellBotCatId": 32, "name": "Proxy", "id": "sellcat_32"}], "sellProducts": [{"active": true, "sellBotCatId": 29, "categoryId": "sellcat_28", "title": "Trusted Hotmail", "stockCount": 0, "priceHost": 0, "durationDays": 0, "minQty": 0, "image": "", "sort": 1, "importedFromSellBot": true, "mode": "manual", "priceFile": 0.78, "desc": "", "id": "sellprod_29"}, {"image": "", "categoryId": "sellcat_30", "minQty": 0, "active": true, "priceFile": 0.98, "stockCount": 0, "importedFromSellBot": true, "durationDays": 0, "sort": 2, "mode": "manual", "sellBotCatId": 31, "title": "Outlook", "desc": "", "priceHost": 0, "id": "sellprod_31"}, {"sellBotCatId": 33, "title": "9 Proxy- 200 MB", "priceFile": 14, "desc": "", "sort": 3, "durationDays": 0, "importedFromSellBot": true, "mode": "manual", "minQty": 0, "categoryId": "sellcat_32", "priceHost": 0, "image": "", "active": true, "manualStock": 0, "stockCount": 0, "id": "sellprod_33"}, {"desc": "", "title": "H143 Proxy- 200 MB", "sellBotCatId": 34, "active": true, "categoryId": "sellcat_32", "priceFile": 10, "minQty": 0, "stockCount": 0, "sort": 4, "durationDays": 0, "mode": "manual", "importedFromSellBot": true, "priceHost": 0, "image": "", "id": "sellprod_34"}, {"desc": "", "stockCount": 0, "title": "Rapid Proxy-200MB", "mode": "manual", "importedFromSellBot": true, "categoryId": "sellcat_32", "priceFile": 26, "sort": 5, "durationDays": 0, "active": true, "minQty": 0, "priceHost": 0, "sellBotCatId": 35, "image": "", "id": "sellprod_35"}, {"title": "Nord VPN", "sellBotCatId": 36, "manualStock": 4942, "minQty": 5, "stockCount": 0, "durationDays": 30, "importedFromSellBot": true, "categoryId": "sellcat_26", "priceHost": 0, "active": true, "mode": "manual", "sort": 6, "desc": "ভালো", "image": "", "priceFile": 10, "id": "sellprod_36"}, {"desc": "", "priceFile": 43, "minQty": 0, "image": "", "mode": "manual", "active": true, "sort": 7, "categoryId": "sellcat_26", "durationDays": 14, "priceHost": 0, "importedFromSellBot": true, "stockCount": 0, "sellBotCatId": 38, "title": "Proton VPN", "id": "sellprod_38"}, {"image": "", "importedFromSellBot": true, "sellBotCatId": 39, "sort": 8, "priceHost": 0, "mode": "manual", "durationDays": 7, "desc": "", "stockCount": 0, "minQty": 0, "priceFile": 20, "active": true, "title": "Express VPN", "categoryId": "sellcat_26", "id": "sellprod_39"}, {"sellBotCatId": 40, "minQty": 0, "desc": "", "priceFile": 20, "durationDays": 7, "mode": "manual", "sort": 9, "image": "", "active": true, "categoryId": "sellcat_26", "importedFromSellBot": true, "priceHost": 0, "title": "Nord VPN", "stockCount": 0, "id": "sellprod_40"}]};
+var OFFLINE=false;
+function slimRow(r){ var o={}; Object.keys(r||{}).forEach(function(k){
+  var v=r[k]; if(typeof v==="string"&&v.length>30000&&(k==="image"||k==="logo"||k==="photo"||k==="screenshot")) v="";
+  o[k]=v; }); return o; }
+function saveCache(){ try{
+  var c={settings:slimRow(S.settings),cats:S.cats,products:(S.products||[]).map(slimRow),
+    payments:(S.payments||[]).map(slimRow),sellCats:S.sellCats,
+    sellProducts:(S.sellProducts||[]).map(slimRow),me:S.me?slimRow(S.me):null,
+    myDeposits:(S.myDeposits||[]).map(slimRow),myOrders:(S.myOrders||[]).map(slimRow),
+    users:IS_ADMIN?(S.users||[]).map(slimRow):[],deposits:IS_ADMIN?(S.deposits||[]).map(slimRow):[],
+    orders:IS_ADMIN?(S.orders||[]).map(slimRow):[],
+    at:new Date().toISOString()};
+  localStorage.setItem("devstore_cache",JSON.stringify(c));
+}catch(e){} }
+function restoreCache(){ try{
+  var c=null; try{c=JSON.parse(localStorage.getItem("devstore_cache")||"null");}catch(e){}
+  var src=c||SEED_CATALOG; if(!src) return false;
+  S.settings=Object.assign({},DEFAULT_SETTINGS,src.settings||{}); normSettingsLinks();
+  S.cats=src.cats||[]; S.products=src.products||[]; S.payments=src.payments||[];
+  S.sellCats=src.sellCats||[]; S.sellProducts=src.sellProducts||[];
+  if(c&&c.me) S.me=c.me;
+  if(!S.me){ var idn=myIdentity(); S.me={id:idn.id,name:idn.name||"",username:idn.username||"",tgId:idn.tgId||"",photo:idn.photo||"",balance:0}; }
+  S.myDeposits=(c&&c.myDeposits)||[]; S.myOrders=(c&&c.myOrders)||[];
+  /* quota fallback must never look like data was deleted: show the last
+     saved users/balances/history on the admin device, banner says stale */
+  S.users=(c&&c.users)||[]; S.deposits=(c&&c.deposits)||[];
+  S.orders=(c&&c.orders)||[]; S.broadcasts=[];
+  document.title=S.settings.appName||"ডেভেলপার স্টোর";
+  return true;
+}catch(e){ return false; } }
+function offlineBanner(){ return OFFLINE?'<div class="noticebar">⚠️ সার্ভারের আজকের ফ্রি লিমিট শেষ হয়ে গেছে, তাই আগের সেভ করা তথ্য দেখাচ্ছে। ব্যালেন্স/ডিপোজিট/কেনাকাটা লিমিট ফিরলেই (আজ দুপুর ২টার পর) আবার চালু হবে। আপনার টাকা/হিস্ট্রি কিছুই মোছেনি।</div>':""; }
+
+/* ---------- load ---------- */
+var _catalogAt=0;
+function applyCatalog(cat){
+  S.settings=Object.assign({},DEFAULT_SETTINGS,cat.settings||{}); normSettingsLinks();
+  S.cats=(cat.cats||[]).sort(function(a,b){return (a.sort||0)-(b.sort||0);});
+  S.products=(cat.products||[]).sort(function(a,b){return (a.sort||0)-(b.sort||0);});
+  S.payments=(cat.payments||[]).sort(function(a,b){return (a.sort||0)-(b.sort||0);});
+  S.sellCats=(cat.sellCats||[]).sort(function(a,b){return (a.sort||0)-(b.sort||0);});
+  S.sellProducts=(cat.sellProducts||[]).sort(function(a,b){return (a.sort||0)-(b.sort||0);});
+  document.title=S.settings.appName||"ডেভেলপার স্টোর";
+  _catalogAt=Date.now(); saveCache();
+}
+function loadCatalog(){
+  return fsGet(C.settings,"catalog").then(function(meta){
+    if(!meta||!meta.chunks) throw new Error("no catalog");
+    var jobs=[]; for(var i=0;i<meta.chunks;i++) jobs.push(fsGet(C.settings,"catalog__c"+i));
+    return Promise.all(jobs).then(function(parts){
+      var txt=parts.map(function(x){return (x&&x.part)||"";}).join("");
+      applyCatalog(JSON.parse(txt)); return hydrateSettingsMedia(S.settings);
+    });
+  });
+}
+function publishCatalog(){
+  if(!IS_ADMIN) return;
+  try{
+    var cat={settings:slimSettingsForStore(S.settings),cats:S.cats,products:S.products,
+      payments:S.payments,sellCats:S.sellCats,
+      /* শিটের পাবলিক লিংক ইউজারদের ক্যাটালগে যাবে না — লিংক পেলে যে কেউ শিটের সব অ্যাকাউন্ট পড়তে পারবে */
+      sellProducts:S.sellProducts.map(function(x){ var o=Object.assign({},x);
+        delete o.sheetLink; delete o.sheetLinkSavedAt; delete o.sheetSyncStatus;
+        delete o.sheetLastSyncAt; delete o.sheetSyncAt; delete o.sheetSyncCount; return o; })};
+    var payload=JSON.stringify(cat), CH=700000, parts=[];
+    for(var i=0;i<payload.length;i+=CH) parts.push(payload.slice(i,i+CH));
+    if(!parts.length) parts=[""];
+    var step=Promise.resolve();
+    parts.forEach(function(part,i){
+      step=step.then(function(){ return fsPut(C.settings,"catalog__c"+i,{part:part}); });
+    });
+    step.then(function(){
+      return fsPut(C.settings,"catalog",{updatedAt:new Date().toISOString(),chunks:parts.length});
+    }).catch(function(){});
+  }catch(e){}
+}
+function loadAll(){
+  if(!IS_ADMIN){
+    return loadCatalog().then(function(){
+      if(soundOn()) return fsGet("devstore_voice","intro")
+        .then(function(v){ _vIntro=v||null; }).catch(function(){});
+    }).catch(function(){ return loadAllFull(); });
+  }
+  return loadAllFull();
+}
+function loadAllFull(){
+  return Promise.all([
+    fsGet(C.settings,"main"), fsList(C.cats), fsList(C.products), fsList(C.payments),
+    IS_ADMIN?fsList(C.users):Promise.resolve([]),
+    IS_ADMIN?fsList(C.deposits):Promise.resolve([]),
+    IS_ADMIN?fsList(C.orders):Promise.resolve([]),
+    IS_ADMIN?fsList(C.messages):Promise.resolve([]),
+    fsGet("devstore_voice","intro").catch(function(){return null;}),
+    fsList(C.sellcats).catch(function(){return [];}),
+    fsList(C.sellproducts).catch(function(){return [];}),
+    IS_ADMIN?fsList(C.apiapps).catch(function(){return [];}):Promise.resolve([]),
+    IS_ADMIN?fsList(C.licenses).catch(function(){return [];}):Promise.resolve([])
+  ]).then(function(r){
+    _vIntro=r[8]||null;
+    S.settings=Object.assign({},DEFAULT_SETTINGS,r[0]||{}); normSettingsLinks();
+    S.cats=r[1].sort(function(a,b){return (a.sort||0)-(b.sort||0);});
+    S.products=r[2].sort(function(a,b){return (a.sort||0)-(b.sort||0);});
+    S.payments=r[3].sort(function(a,b){return (a.sort||0)-(b.sort||0);});
+    S.users=r[4]; S.deposits=r[5].sort(function(a,b){return String(b.createdAt).localeCompare(String(a.createdAt));});
+    S.orders=r[6].sort(function(a,b){return String(b.createdAt).localeCompare(String(a.createdAt));});
+    S.broadcasts=(r[7]||[]).sort(function(a,b){return String(b.createdAt).localeCompare(String(a.createdAt));});
+    S.sellCats=(r[9]||[]).sort(function(a,b){return (a.sort||0)-(b.sort||0);});
+    S.sellProducts=(r[10]||[]).sort(function(a,b){return (a.sort||0)-(b.sort||0);});
+    S.apiApps=r[11]||[]; S.licenses=r[12]||[];
+    document.title=S.settings.appName||"ডেভেলপার স্টোর";
+    try{localStorage.removeItem("devstore_ads_cache");sessionStorage.removeItem("devstore_entry_ad_done");}catch(e){}
+    try{localStorage.setItem("devstore_splash_name",S.settings.appName||"𝐌𝐚𝐫𝐤𝐞𝐭𝐍𝐨𝐯𝐚 𝐒𝐭𝐨𝐫𝐞");localStorage.setItem("devstore_splash_title","ওয়েবসাইট • মিনি অ্যাপ • টেলিগ্রাম বট • অ্যাপ • টুলস, VPN - Proxy - Meil - এই জিনিসগুলো পাওয়া যাবে");
+      try{if(S.settings.logo)localStorage.setItem("devstore_splash_logo",S.settings.logo);else localStorage.removeItem("devstore_splash_logo");}catch(e2){}}catch(e){} saveCache();
+    return hydrateSettingsMedia(S.settings);
+  });
+}
+function refreshMe(){ if(S.me) return fsGet(C.users,S.me.id).then(function(u){ if(u) S.me=u; }); return Promise.resolve(); }
+
+/* ---------- user UI ---------- */
+function vbadge(){ return '<span class="vbadge" title="ভেরিফাইড">✓</span>'; }
+function nameWithBadge(me){
+  var nm=esc((me&&me.name)||"ইউজার");
+  return nm+((me&&(me.tgId||me.photo))?" "+vbadge():"");
+}
+function profChip(){
+  var me=S.me||{}; if(IS_ADMIN||!me.id) return "";
+  var ava=me.photo?'<img src="'+esc(me.photo)+'">':'<span class="pava">'+esc(((me.name||"ই").trim()[0]||"ই"))+'</span>';
+  var meta="";
+  if(me.tgId) meta+='<span class="chip">🆔 আইডি: '+esc(me.tgId)+"</span>";
+  if(me.username) meta+='<span class="chip">@'+esc(me.username)+"</span>";
+  return '<div class="idcard'+(S.page==="home"?" compact":"")+'" data-act="nav" data-v="profile"><div class="idava">'+ava+"</div>"+
+    '<div class="idbody"><div class="idname">'+nameWithBadge(me)+"</div>"+
+    '<div class="idmeta">'+meta+'<span class="chip balchip">💰 Balance: '+taka(me.balance||0)+'</span>'+
+    ((me.tgId||me.photo)?'<span class="idver">'+vbadge()+" ভেরিফাইড অ্যাকাউন্ট</span>":"")+
+    voicePlayerHtml(VOICE_FILES[S.page]?S.page:"home")+"</div></div></div>";
+}
+function coverList(){
+  var st=S.settings||{};
+  var arr=Array.isArray(st.covers)?st.covers.filter(function(x){return typeof x==="string"&&x;}):[];
+  if(!arr.length&&st.noticeCover) arr=[st.noticeCover];
+  return arr.slice(0,5);
+}
+var _coverTimer=null;
+function startCoverRotation(){
+  if(_coverTimer){ clearInterval(_coverTimer); _coverTimer=null; }
+  var wrap=document.getElementById("coverwrap"); if(!wrap) return;
+  var imgs=wrap.querySelectorAll(".coverimg"); if(imgs.length<2) return;
+  var dots=wrap.querySelectorAll(".coverdots i"), idx=0;
+  _coverTimer=setInterval(function(){
+    if(!document.body.contains(wrap)){ clearInterval(_coverTimer); _coverTimer=null; return; }
+    imgs[idx].classList.remove("on"); if(dots[idx]) dots[idx].classList.remove("on");
+    idx=(idx+1)%imgs.length;
+    imgs[idx].classList.add("on"); if(dots[idx]) dots[idx].classList.add("on");
+  },3600);
+}
+function noticeHtml(){
+  var st=S.settings;
+  var covers=coverList();
+  var hasNewCovers=Array.isArray(st.covers)&&st.covers.filter(function(x){return x;}).length>0;
+  var txt=(st.noticeOn!==false&&st.notice)?("📢 "+esc(st.notice)):"";
+  if(!covers.length){
+    if(st.noticeOn===false||!st.notice) return "";
+    return '<div class="noticebar">'+txt+"</div>";
+  }
+  if(st.noticeOn===false&&!hasNewCovers) return "";
+  var h='<div class="noticebar cover"><div class="coverwrap" id="coverwrap">'+
+    covers.map(function(c,i){ return '<img class="coverimg'+(i===0?" on":"")+'" src="'+esc(c)+'" alt="">'; }).join("")+
+    '<span class="coveremoji ce1">✨</span><span class="coveremoji ce2">💎</span><span class="coveremoji ce3">🎁</span><span class="coveremoji ce4">⭐</span><span class="coveremoji ce5">🛍️</span><span class="coveremoji ce6">💰</span>'+
+    (covers.length>1?'<div class="coverdots">'+covers.map(function(c,i){return '<i'+(i===0?' class="on"':"")+'></i>';}).join("")+"</div>":"")+
+    (txt?'<div class="covertext">'+txt+"</div>":"")+"</div></div>";
+  return h;
+}
+/* ডিপোজিট ভিডিও: বন্ধ অবস্থায় থাকে, ট্যাপ করলেই চালু হয় (অটোপ্লে নয়) */
+function depVideoYtId(url){
+  var m=String(url||"").match(/(?:youtube\.com\/(?:watch\?[^#]*v=|shorts\/|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/);
+  return m?m[1]:"";
+}
+function depVideoIsDirect(url){ return /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(String(url||"")); }
+function loadDepVideoFile(autoplay){
+  var st=S.settings||{}, file=String(st.depositVideoFile||"").trim();
+  if(!file||file.indexOf("data:")===0||S.depVideoBlobUrl) return Promise.resolve(true);
+  if(S.depVideoLoading) return S.depVideoLoading;
+  S.depVideoLoadFail=false;
+  S.depVideoLoading=fsGet(C.files,file).then(function(f){
+    if(!f) throw new Error("nofile");
+    if(f.data) return f;
+    if(f.chunked&&f.chunks){
+      var reqs=[]; for(var i=0;i<f.chunks;i++) reqs.push(fsGet(C.files,file+"__c"+i));
+      return Promise.all(reqs).then(function(parts){
+        if(parts.some(function(x){return !x||!x.part;})) throw new Error("nofile");
+        f.data=parts.map(function(x){return x.part;}).join(""); return f;
+      });
+    }
+    throw new Error("nofile");
+  }).then(function(f){
+    var bin=atob(f.data),arr=new Uint8Array(bin.length);
+    for(var i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i);
+    S.depVideoBlobUrl=URL.createObjectURL(new Blob([arr],{type:f.mime||"video/mp4"}));
+    S.depVideoLoading=null;
+    if(S.page==="deposit"&&!S.depVideoClosed){ captureDepForm(); render();
+      if(autoplay){ var ve=document.getElementById("dep-video-el"); if(ve&&ve.play) ve.play().catch(function(){}); } }
+    return true;
+  }).catch(function(){ S.depVideoLoading=null; S.depVideoLoadFail=true;
+    if(S.page==="deposit"&&!S.depVideoClosed){ captureDepForm(); render(); } return false; });
+  return S.depVideoLoading;
+}
+function bindDepVideo(){
+  if(!document.querySelector(".depvideo-stage.pseudo")) document.body.classList.remove("depvideolock");
+  if(!window._depFsBound){ window._depFsBound=true;
+    ["fullscreenchange","webkitfullscreenchange","mozfullscreenchange","MSFullscreenChange"].forEach(function(ev){
+      document.addEventListener(ev,function(){ if(!depVideoFsEl()){ depVideoUnlockOrient(); depVideoPseudo(false); } }); }); }
+  var ve=document.getElementById("dep-video-el"), pb=document.getElementById("dep-video-play");
+  if(!ve||ve.tagName!=="VIDEO") return;
+  var sync=function(){ if(pb) pb.classList.toggle("hide",!ve.paused&&!ve.ended); };
+  ve.addEventListener("play",sync); ve.addEventListener("pause",sync); ve.addEventListener("ended",sync); sync();
+}
+function depVideoFsEl(){ return document.fullscreenElement||document.webkitFullscreenElement||document.mozFullScreenElement||document.msFullscreenElement||null; }
+function depVideoLockOrient(ve){ try{ var o=window.screen&&screen.orientation;
+  if(o&&o.lock){ var portrait=!!(ve&&ve.videoWidth&&ve.videoHeight&&ve.videoHeight>ve.videoWidth);
+    var pr=o.lock(portrait?"portrait":"landscape"); if(pr&&pr.catch) pr.catch(function(){}); } }catch(e){} }
+function depVideoUnlockOrient(){ try{ if(window.screen&&screen.orientation&&screen.orientation.unlock) screen.orientation.unlock(); }catch(e){} }
+function depVideoPseudo(on){ var stg=document.getElementById("dep-video-stage"); if(!stg) return;
+  stg.classList.toggle("pseudo",!!on); document.body.classList.toggle("depvideolock",!!on);
+  if(on){ try{ var tg=window.Telegram&&window.Telegram.WebApp; if(tg&&tg.expand) tg.expand(); }catch(e){} } }
+function exitDepVideoFs(){ S.depVideoFsTry=0; depVideoPseudo(false); depVideoUnlockOrient();
+  var ex=document.exitFullscreen||document.webkitExitFullscreen||document.mozCancelFullScreen||document.msExitFullscreen;
+  if(depVideoFsEl()&&ex){ try{ var pr=ex.call(document); if(pr&&pr.catch) pr.catch(function(){}); }catch(e){} } }
+function enterDepVideoFs(){
+  var ve=document.getElementById("dep-video-el"), stg=document.getElementById("dep-video-stage");
+  if(!stg){ return; }
+  if(ve&&ve.play) ve.play().catch(function(){});
+  var tryId=Date.now(); S.depVideoFsTry=tryId;
+  var fallback=function(){ if(S.depVideoFsTry===tryId&&!depVideoFsEl()){ depVideoPseudo(true); depVideoLockOrient(ve); } };
+  var isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+  if(isIOS&&ve&&ve.tagName==="VIDEO"&&ve.webkitEnterFullscreen){
+    try{ ve.webkitEnterFullscreen(); return; }catch(e){}
+  }
+  var req=stg.requestFullscreen||stg.webkitRequestFullscreen||stg.mozRequestFullScreen||stg.msRequestFullscreen;
+  if(req){
+    try{
+      var pr=stg.requestFullscreen?stg.requestFullscreen({navigationUI:"hide"}):req.call(stg);
+      if(pr&&pr.then){
+        pr.then(function(){ depVideoLockOrient(ve); }).catch(function(){
+          try{ var pr2=stg.requestFullscreen();
+            if(pr2&&pr2.then) pr2.then(function(){ depVideoLockOrient(ve); }).catch(fallback);
+            else setTimeout(fallback,350);
+          }catch(e){ fallback(); }
+        });
+      }else setTimeout(function(){ if(depVideoFsEl()) depVideoLockOrient(ve); else fallback(); },350);
+    }catch(e){ fallback(); }
+  }else if(ve&&ve.webkitEnterFullscreen){
+    try{ ve.webkitEnterFullscreen(); }catch(e){ fallback(); }
+  }else fallback();
+  /* টেলিগ্রাম ওয়েবভিউতে আসল ফুলস্ক্রিন চুপচাপ না হলে পুরো স্ক্রিনের পর্দা আসবে */
+  setTimeout(fallback,650);
+}
+function depositVideoHtml(){
+  var st=S.settings||{};
+  var url=String(st.depositVideoUrl||"").trim(), file=String(st.depositVideoFile||"").trim();
+  if(!url&&!file) return "";
+  if(S.depVideoClosed){
+    return '<div class="depvideo-card" data-act="depvideoreopen"><div class="depvideo-play">▶</div><div>'+
+      '<div class="depvideo-tt">🎬 কিভাবে ডিপোজিট / পেমেন্ট করবেন — ভিডিও দেখুন</div>'+
+      '<div class="depvideo-ss">ভিডিও বন্ধ আছে। ট্যাপ করলেই ভিডিও পর্দা আবার আসবে।</div></div></div>';
+  }
+  var yt=depVideoYtId(url), inner="", overlay="";
+  if(file||depVideoIsDirect(url)){
+    var src=file?(S.depVideoBlobUrl||(file.indexOf("data:")===0?file:"")):url;
+    if(src){ inner='<video id="dep-video-el" src="'+esc(src)+'" controls playsinline webkit-playsinline preload="metadata"></video>'; }
+    else{ inner='<div class="depvideo-ph">'+(S.depVideoLoadFail?"ভিডিওটা লোড হয়নি — মাঝের প্লে বাটনে ট্যাপ করুন":"⏳ ভিডিও লোড হচ্ছে...")+'</div>';
+      if(!S.depVideoLoadFail) loadDepVideoFile(false); }
+    overlay='<button class="depvideo-playbig" id="dep-video-play" data-act="depvideo" title="ভিডিও চালু / বন্ধ">▶</button>';
+  }else if(yt){
+    if(S.depVideoOn){ inner='<iframe id="dep-video-el" src="https://www.youtube-nocookie.com/embed/'+yt+'?autoplay=1&rel=0" allow="autoplay; encrypted-media; fullscreen" allowfullscreen frameborder="0"></iframe>'; }
+    else{ inner='<div class="depvideo-ph"><img src="https://i.ytimg.com/vi/'+yt+'/hqdefault.jpg" alt=""></div>';
+      overlay='<button class="depvideo-playbig" id="dep-video-play" data-act="depvideo" title="ভিডিও চালু">▶</button>'; }
+  }else{
+    return '<div class="depvideo-card" data-act="depvideo"><div class="depvideo-play">▶</div><div>'+
+      '<div class="depvideo-tt">🎬 কিভাবে ডিপোজিট / পেমেন্ট করবেন — ভিডিও দেখুন</div>'+
+      '<div class="depvideo-ss">ট্যাপ করলে ভিডিও নতুন পেজে খুলবে।</div></div></div>';
+  }
+  return '<div class="depvideo-box"><div style="font-weight:800;font-size:16px;margin-bottom:7px">🎬 কিভাবে ডিপোজিট / পেমেন্ট করবেন — ভিডিওটা দেখে সেইভাবে করুন</div>'+
+    '<div class="depvideo-stage" id="dep-video-stage">'+inner+overlay+'<button class="depvideo-fsexit" data-act="depvideofsexit" aria-label="ফুলস্ক্রিন বন্ধ করুন" title="ফুলস্ক্রিন বন্ধ করুন">✕</button></div>'+
+    '<div class="depvideo-minibtns"><button class="btn btn-blue" data-act="depvideofs">⛶ বড় স্ক্রিনে (ফুলস্ক্রিন) দেখুন</button>'+
+    '<button class="btn btn-ghost" data-act="depvideoclose">✕ ভিডিও বন্ধ করুন</button></div></div>';
+}
+function payState(m){ return m.payState||(m.enabled?"on":"hidden"); }
+function payClosedText(m){
+  return (m.closedText||"").trim()||
+    ("😔 দুঃখিত ভাই, "+(m.name||"এই মাধ্যমে")+" এখন ডিপোজিট বন্ধ আছে। অন্য মাধ্যমে ডিপোজিট করুন, অথবা কিছুক্ষণ পরে আবার চেষ্টা করুন।");
+}
+function topbar(){
+  var st=S.settings;
+  return offlineBanner()+'<div class="topbar"><div class="logowrap"><div class="logo">'+(st.logo?'<img src="'+st.logo+'">':"🛍️")+'</div><span class="logoemoji">💎</span></div>'+
+    '<div style="min-width:0"><div class="appname">'+esc(st.appName)+'<span class="nameemoji">✨</span></div><div class="subtitle">'+esc(st.title||"")+"</div></div>"+
+    (IS_ADMIN?"":'<button class="refreshbtn" data-act="refreshapp" title="রিফ্রেশ করুন"><span class="ric">🔄</span> রিফ্রেশ</button>')+"</div>"+((!IS_ADMIN&&S.page==="home")?noticeHtml():"")+(((S.page==="home"||S.page==="profile")?profChip():"")||(IS_ADMIN?"":'<div style="margin:0 0 8px">'+voicePlayerHtml(VOICE_FILES[S.page]?S.page:"home")+"</div>"));
+}
+function renderNav(){
+  if(IS_ADMIN){ document.getElementById("nav").innerHTML=""; return; }
+  var items=[["home","🏠","হোম"],["deposit","💰","ডিপোজিট"],["history","🧾","হিস্ট্রি"],["support","🎧","সাপোর্ট"],["profile","👤","প্রোফাইল"]];
+  document.getElementById("nav").innerHTML='<div class="bottomnav">'+items.map(function(it){
+    return '<button data-act="nav" data-v="'+it[0]+'" class="'+(S.page===it[0]?"on":"")+'"><span class="ic">'+it[1]+"</span>"+it[2]+"</button>";
+  }).join("")+"</div>";
+}
+function productCard(p){
+  return '<div class="card" data-act="product" data-v="'+p.id+'"><div class="thumb">'+
+    (p.image?'<img src="'+p.image+'">':catIcon(p.categoryId))+'</div>'+
+    '<div class="t">'+esc(p.title)+'</div><div class="c">'+esc(catName(p.categoryId))+"</div>"+
+    (planMinPrice(p)!=null?'<div class="price">'+taka(planMinPrice(p))+' <small>থেকে • '+prodPlans(p).length+'টি প্ল্যান</small></div>'
+      :'<div class="price">'+taka(p.priceFile)+' <small>ফাইল</small></div>')+
+    (p.priceHost?'<div class="price">'+taka(p.priceHost)+' <small>হোস্টসহ লাইভ</small></div>':"")+"</div>";
+}
+/* ---------- সেল প্রোডাক্ট (সেল বটের প্রোডাক্ট, আলাদা স্টক) ---------- */
+function sellCatName(id){ var c=S.sellCats.filter(function(x){return x.id===id;})[0]; return c?c.name:""; }
+function sellCatIcon(id){ var c=S.sellCats.filter(function(x){return x.id===id;})[0]; return c?(c.icon||"🛍️"):"🛍️"; }
+function sellRate(p){ var pl=selPlan(p); return pl?pl.price:Number(p.priceFile||0); }
+function prodPlans(p){ return (p&&Array.isArray(p.plans)?p.plans:[]).filter(function(x){return x&&String(x.label||"").trim()&&Number(x.price)>0;})
+  .map(function(x){ var o={label:String(x.label).trim(),price:Math.round(Number(x.price)*100)/100};
+    /* প্ল্যানের আলাদা স্টক: stock বসানো থাকলে (0 সহ) ওই প্ল্যানের নিজের স্টক;
+       খালি/null থাকলে আগের মতো প্রোডাক্টের মোট স্টকই চলবে। */
+    if(x.stock!==null&&x.stock!==undefined&&x.stock!=="") o.stock=Math.max(0,parseInt(x.stock,10)||0);
+    return o; }); }
+function selPlanIdx(p){ var pls=prodPlans(p); if(!pls.length) return -1;
+  var i=(S.buyId===p.id)?Number(S.buyPlanIdx||0):0; if(i<0||i>=pls.length)i=0; return i; }
+function selPlan(p){ var pls=prodPlans(p), i=selPlanIdx(p); return i<0?null:pls[i]; }
+function planStockOf(pl){ return (pl&&pl.stock!==null&&pl.stock!==undefined)?Math.max(0,Number(pl.stock||0)):null; }
+/* স্টক হিসাবের একটাই নিয়ম (সেল বটের মতো সিরিয়াল):
+   মোট স্টক = শিটের আসল পিস (stockCount, পিসের সংখ্যার সমান রাখা হয়)
+             + ম্যানুয়াল পুল (শুধু ম্যানুয়াল মোডে, আলাদা হাতে-ডেলিভারির ইনভেন্টরি)।
+   প্ল্যান স্টক ওই একই পুলের ভাগ/বরাদ্দ — মোটের ওপর আবার যোগ হবে না। */
+function sellAvailStock(p){ var ps=planStockOf(selPlan(p)), tot=sellTotalStock(p);
+  return ps!==null?Math.min(ps,tot):tot; }
+function sellAnyStock(p){ return sellTotalStock(p); }
+function sellDisplayStock(p){ return sellTotalStock(p); }
+function planStockSummary(p){ var pls=prodPlans(p);
+  if(!pls.some(function(x){return planStockOf(x)!==null;})) return "";
+  return "<br>🏷️ "+pls.map(function(x){var s=planStockOf(x);
+    return esc(x.label)+": "+(s===null?"আগের স্টক":(s>0?s+" পিস":"স্টক নাই"));}).join(" • "); }
+function planMinPrice(p){ var pls=prodPlans(p); return pls.length?Math.min.apply(null,pls.map(function(x){return x.price;})):null; }
+function plansHtml(p){
+  var pls=prodPlans(p); if(!pls.length) return "";
+  var cur=Number(S.buyPlanIdx||0); if(cur<0||cur>=pls.length)cur=0;
+  return '<div class="small" style="margin-top:12px;font-weight:700">Choose plan — প্ল্যান বাছুন:</div><div class="planrow" id="plan-row">'+
+    pls.map(function(x,i){var s=planStockOf(x);
+      return '<button class="planbtn'+(i===cur?" on":"")+'" data-act="buyplan" data-v="'+i+'"><span class="pl">'+esc(x.label)+'</span><span class="pp">'+taka(x.price)+'</span>'+
+      (s!==null?'<span class="ps">'+(Math.min(s,sellTotalStock(p))>0?"📦 স্টক "+Math.min(s,sellTotalStock(p))+" পিস":"❌ স্টক নাই")+"</span>":"")+"</button>";}).join("")+"</div>";
+}
+function planEditorHtml(prefix,p){
+  var pls=prodPlans(p);
+  var rows=pls.map(function(x){return planRowHtml(prefix,x.label,x.price,x.stock);}).join("");
+  return '<label class="fl">🏷️ প্ল্যান (ইচ্ছা হলে — যেমন: ১ দিন ৳20, ২ দিন ৳50, 1 Months ৳60, ১২ বছর ৳5000 — যা খুশি লিখুন)</label>'+
+    '<div class="small">প্ল্যান যোগ করলে ইউজার প্ল্যান বেছে কিনবে, টিপ দিলেই ওই প্ল্যানের দাম আসবে। প্ল্যান না দিলে আগের দামেই বিক্রি হবে।<br>'+
+    '📦 <b>প্রতিটা প্ল্যানের আলাদা স্টক</b> বসাতে পারবেন — যেমন ৭ দিনে 400 পিস, ৩০ দিনে 100 পিস। ইউজার প্ল্যান কার্ডে টিপ দিলেই ওই প্ল্যানে কত স্টক আছে দেখবে, আর অর্ডার হলে ওই প্ল্যানের স্টক থেকেই কমবে। '+
+    'স্টকের ঘর <b>খালি রাখলে</b> আগের মতো প্রোডাক্টের মোট স্টকই চলবে। স্টক 0 বসালে ওই প্ল্যানে "স্টক নাই" দেখাবে, অর্ডার হবে না।</div>'+
+    '<div id="'+prefix+'-plans">'+rows+'</div>'+
+    '<button class="btn btn-blue" data-act="addplanrow" data-v="'+prefix+'">➕ প্ল্যান যোগ করুন</button>';
+}
+function planRowHtml(prefix,label,price,stock){
+  return '<div class="planeditrow"><input class="plan-label" placeholder="প্ল্যানের নাম — যেমন: ৭ দিন / ৩০ দিন" value="'+esc(label||"")+'">'+
+    '<input class="plan-price" type="number" step="any" placeholder="দাম ৳" value="'+esc(price==null?"":price)+'" style="max-width:92px">'+
+    '<input class="plan-stock" type="number" inputmode="numeric" placeholder="📦 স্টক" value="'+esc(stock==null?"":stock)+'" style="max-width:92px">'+
+    '<button class="copybtn" style="background:#ef4444;color:#fff" data-act="delplanrow">🗑</button></div>';
+}
+function collectPlans(prefix){
+  var wrap=document.getElementById(prefix+"-plans"); if(!wrap) return [];
+  var out=[],bad=false;
+  Array.prototype.forEach.call(wrap.querySelectorAll(".planeditrow"),function(r){
+    var label=r.querySelector(".plan-label").value.trim();
+    var price=parseFloat(r.querySelector(".plan-price").value);
+    var stockEl=r.querySelector(".plan-stock");
+    var stockRaw=stockEl?stockEl.value.trim():"";
+    if(!label&&!(price>0)&&stockRaw==="") return;
+    if(!label||!(price>0)){ bad=true; return; }
+    var o={label:label,price:Math.round(price*100)/100};
+    if(stockRaw!==""){ var sv=parseInt(stockRaw,10);
+      if(isNaN(sv)||sv<0){ bad=true; return; } o.stock=sv; }
+    out.push(o);
+  });
+  return bad?null:out;
+}
+
+/* ---------- ক্রেতার ডিটেইলস (পারমিশন) — সিরিয়াল অনুযায়ী ---------- */
+var BUYER_FIELD_PRESETS=[
+  {key:"gmail",label:"জিমেল অ্যাড্রেস",icon:"📧",ph:"আপনার জিমেল অ্যাড্রেসটা লিখুন"},
+  {key:"password",label:"পাসওয়ার্ড",icon:"🔑",ph:"পাসওয়ার্ডটা লিখুন"},
+  {key:"botToken",label:"বটের টোকেন",icon:"🤖",ph:"BotFather থেকে পাওয়া টোকেনটা বসান"},
+  {key:"adminId",label:"অ্যাডমিন আইডি",icon:"🆔",ph:"আপনার টেলিগ্রাম অ্যাডমিন আইডি বসান"},
+  {key:"botLink",label:"বটের লিংক",icon:"🔗",ph:"যেমন: t.me/YourBot"}];
+function bnSerial(i){ return ["১ম","২য়","৩য়","৪র্থ","৫ম","৬ষ্ঠ","৭ম","৮ম","৯ম","১০ম"][i]||((i+1)+" নম্বর"); }
+function prodBuyerFields(p){ return (p&&Array.isArray(p.buyerFields)?p.buyerFields:[])
+  .filter(function(x){return x&&String(x.label||"").trim();})
+  .map(function(x){return {key:String(x.key||"custom"),label:String(x.label).trim()};}); }
+function buyerFieldPreset(key){ return BUYER_FIELD_PRESETS.filter(function(x){return x.key===key;})[0]; }
+function buyerFieldRowHtml(prefix,f,i){
+  var pr=buyerFieldPreset(f.key);
+  return '<div class="bfrow" data-key="'+esc(f.key)+'" data-label="'+esc(f.label)+'" '+
+    'style="display:flex;align-items:center;gap:8px;padding:9px 10px;margin-top:6px;border:1px solid rgba(255,215,106,.45);border-radius:11px;background:rgba(255,215,106,.08)">'+
+    '<b class="bfserial" style="color:#ffd76a;white-space:nowrap">'+bnSerial(i)+'</b>'+
+    '<span style="flex:1;font-weight:700">'+esc(pr?pr.icon+" ":"📝 ")+esc(f.label)+'</span>'+
+    '<button class="copybtn" style="background:#ef4444;color:#fff" data-act="delbuyerfield" data-v="'+prefix+'">✕</button></div>';
+}
+function buyerFieldsEditorHtml(prefix,p){
+  var fields=prodBuyerFields(p);
+  var h='<label class="fl">📝 ক্রেতার ডিটেইলস (পারমিশন) — অর্ডারের আগে ক্রেতা কী কী দেবে</label>'+
+    '<div class="small">যেটা যেটা লাগবে, সিরিয়াল অনুযায়ী একটা একটা করে টিপ দিন — <b>১ম, ২য়, ৩য়</b> এই 순서েই ক্রেতা দেখবে আর সবগুলো দিতেই হবে। '+
+    'যেমন Gemini Pro-তে ১ম জিমেল অ্যাড্রেস; কোডিং ফাইল লাইভসহ নিলে বটের টোকেন, অ্যাডমিন আইডি, বটের লিংক। '+
+    'কিছুই না দিলে আগের মতোই অর্ডার হবে, কোনো ডিটেইলস চাইবে না।</div>'+
+    '<div class="cats" style="margin-top:8px">'+
+    BUYER_FIELD_PRESETS.map(function(f){
+      return '<button class="catbtn" data-act="addbuyerfield" data-v="'+prefix+":"+f.key+'">'+f.icon+" "+esc(f.label)+'</button>';
+    }).join("")+'</div>'+
+    '<div class="rowbtns" style="margin-top:8px"><input id="'+prefix+'-bf-custom" placeholder="➕ নিজে লিখুন — যেমন: ফোন নম্বর" style="flex:1">'+
+    '<button class="copybtn" data-act="addbuyerfield" data-v="'+prefix+':custom">➕ যোগ করুন</button></div>'+
+    '<div id="'+prefix+'-buyerfields">'+fields.map(function(f,i){return buyerFieldRowHtml(prefix,f,i);}).join("")+'</div>';
+  return h;
+}
+function renumberBuyerFields(prefix){
+  var wrap=document.getElementById(prefix+"-buyerfields"); if(!wrap) return;
+  Array.prototype.forEach.call(wrap.querySelectorAll(".bfrow"),function(r,i){
+    var el=r.querySelector(".bfserial"); if(el) el.textContent=bnSerial(i);
+  });
+}
+function collectBuyerFields(prefix){
+  var wrap=document.getElementById(prefix+"-buyerfields"); if(!wrap) return [];
+  var out=[];
+  Array.prototype.forEach.call(wrap.querySelectorAll(".bfrow"),function(r){
+    out.push({key:r.getAttribute("data-key")||"custom",label:r.getAttribute("data-label")||""});
+  });
+  return out.filter(function(x){return x.label.trim();});
+}
+function buyerDetailsFormHtml(p){
+  var fields=prodBuyerFields(p); if(!fields.length) return "";
+  var h='<div id="buyer-details-form"><div class="notice" style="margin-top:12px">📝 অর্ডারের আগে নিচের ডিটেইলসগুলো সিরিয়াল অনুযায়ী দিন — সবগুলোই দিতে হবে।</div>';
+  fields.forEach(function(f,i){
+    var pr=buyerFieldPreset(f.key);
+    h+='<label class="fl">'+bnSerial(i)+" — "+esc(pr?pr.icon+" ":"")+esc(f.label)+' *</label>'+
+       '<input class="buyer-detail-field" data-i="'+i+'" placeholder="'+esc(pr?pr.ph:(f.label+" লিখুন"))+'" autocomplete="off">';
+  });
+  return h+"</div>";
+}
+function collectBuyerDetails(p){
+  var fields=prodBuyerFields(p), details=[], missing=null;
+  fields.forEach(function(f,i){
+    var el=document.querySelector('.buyer-detail-field[data-i="'+i+'"]');
+    var val=el?el.value.trim():"";
+    if(val) details.push({key:f.key,label:f.label,value:val});
+    else if(!missing) missing={field:f,index:i};
+  });
+  return {details:details,missing:missing};
+}
+function blockMissingBuyerDetail(m){
+  showBuyError(bnSerial(m.index)+" ডিটেইলস — "+m.field.label+" না দিলে অর্ডার করা যাবে না ভাই। "+m.field.label+" বসিয়ে আবার ট্যাপ করুন।");
+  var el=document.querySelector('.buyer-detail-field[data-i="'+m.index+'"]'); if(el) el.focus();
+}
+function orderBuyerDetails(o){
+  var d=(o&&(o.buyerDetails&&o.buyerDetails.length?o.buyerDetails:o.buyerInfo))||[];
+  return d.filter(function(x){return x&&x.label;});
+}
+function buyerDetailsHtml(o){
+  var d=orderBuyerDetails(o); if(!d.length) return "";
+  return '<div class="panel" style="margin:8px 0"><b>📝 ক্রেতার ডিটেইলস (সিরিয়াল অনুযায়ী)</b>'+
+    '<div class="small">মানে টিপ দিলেই কপি হবে 👇</div>'+
+    d.map(function(x,i){
+      return '<div class="small" data-act="copy" data-v="'+esc(x.value)+
+        '" style="word-break:break-all;padding:7px 8px;margin-top:5px;border:1px solid rgba(255,255,255,.14);border-radius:9px;cursor:pointer">'+
+        bnSerial(i)+" — "+esc(x.label)+": <b>"+esc(x.value)+"</b> 📋</div>";
+    }).join("")+"</div>";
+}
+
+function sellSheetStock(p){ return Math.max(0,Number(p.stockCount||0)); }
+function sellManualStock(p){ return p.mode==="manual"?Math.max(0,Number(p.manualStock||0)):0; }
+function sellTotalStock(p){ return sellSheetStock(p)+sellManualStock(p); }
+function sellMinQty(p){ var m=Number(p.minQty||0); if(m>0) return m;
+  var g=Number((S.settings||{}).sellMinQty||1); return Math.max(1,g||1); }
+function sellCanTake(p){ var r=sellRate(p); if(r<=0) return 0;
+  return Math.max(0,Math.min(sellAvailStock(p),Math.floor(Number(S.me?S.me.balance||0:0)/r))); }
+function sellTitle(p){ return p.title+(Number(p.durationDays||0)>0?" • ⏳ "+Number(p.durationDays)+" দিন":""); }
+function sellVisible(p){ return p.active!==false&&(Number(p.priceFile||0)>0||prodPlans(p).length>0); }
+function sellProductCard(p){
+  var stock=sellDisplayStock(p);
+  return '<div class="card" data-act="sellproduct" data-v="'+p.id+'"><div class="thumb">'+
+    (p.image?'<img src="'+p.image+'">':sellCatIcon(p.categoryId))+'</div>'+
+    '<div class="t">'+esc(sellTitle(p))+'</div><div class="c">'+esc(sellCatName(p.categoryId))+"</div>"+
+    (planMinPrice(p)!=null?'<div class="price">'+taka(planMinPrice(p))+' <small>থেকে/পিস • '+prodPlans(p).length+'টি প্ল্যান</small></div>'
+      :'<div class="price">'+taka(sellRate(p))+' <small>/পিস</small></div>')+
+    '<div class="c">'+(stock>0?("📦 স্টক আছে: <b>"+stock+" পিস</b>"):"❌ স্টক নাই: <b>0 পিস</b>")+
+    (sellMinQty(p)>1?(" • ⚠️ কমপক্ষে "+sellMinQty(p)+" পিস"):"")+"</div></div>";
+}
+/* স্টক সুরক্ষা: পিসগুলো এনক্রিপ্ট করে রাখা হয়। চাবি শুধু গোপন অ্যাডমিন পেজে
+   (deploy-এর সময় বসানো হয়) আর সার্ভার watcher-এ থাকে — ইউজার পেজে নেই।
+   তাই Firestore থেকে কেউ স্টক পড়লেও লেখা বুঝতে পারবে না। */
+var STOCK_KEY="__STOCK_KEY__";
+function b64enc(buf){ var b=new Uint8Array(buf),out=""; for(var i=0;i<b.length;i++) out+=String.fromCharCode(b[i]); return btoa(out); }
+function b64dec(str){ var bin=atob(str),b=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++) b[i]=bin.charCodeAt(i); return b; }
+function stockKeyBytes(){ if(!STOCK_KEY||STOCK_KEY.indexOf("__")===0) return null; try{return b64dec(STOCK_KEY);}catch(e){return null;} }
+function xorStream(key,nonce,data){
+  var out=new Uint8Array(data.length),done=0,ctr=0;
+  function block(){
+    if(done>=data.length) return Promise.resolve(out);
+    var inp=new Uint8Array(key.length+nonce.length+4);
+    inp.set(key,0); inp.set(nonce,key.length);
+    new DataView(inp.buffer).setUint32(key.length+nonce.length,ctr);
+    return crypto.subtle.digest("SHA-256",inp).then(function(h){
+      var ks=new Uint8Array(h);
+      for(var i=0;i<ks.length&&done<data.length;i++,done++) out[done]=data[done]^ks[i];
+      ctr++; return block();
+    });
+  }
+  return block();
+}
+function hmacTag(key,nonce,cipher){
+  return crypto.subtle.importKey("raw",key,{name:"HMAC",hash:"SHA-256"},false,["sign"]).then(function(k){
+    var inp=new Uint8Array(nonce.length+cipher.length); inp.set(nonce,0); inp.set(cipher,nonce.length);
+    return crypto.subtle.sign("HMAC",k,inp);
+  }).then(function(sig){ return b64enc(new Uint8Array(sig).slice(0,16)); });
+}
+function encryptPiece(text){
+  var key=stockKeyBytes();
+  if(!key) return Promise.reject(new Error("স্টক সুরক্ষার চাবি অ্যাডমিন পেজে নেই — অ্যাডমিন লিংক থেকে স্টক যোগ করুন"));
+  var nonce=crypto.getRandomValues(new Uint8Array(12));
+  var data=new TextEncoder().encode(String(text));
+  return xorStream(key,nonce,data).then(function(cipher){
+    return hmacTag(key,nonce,cipher).then(function(tag){
+      return "enc1:"+b64enc(nonce)+":"+tag+":"+b64enc(cipher);
+    });
+  });
+}
+function decryptPiece(enc){
+  var key=stockKeyBytes();
+  if(!key||String(enc).indexOf("enc1:")!==0) return Promise.resolve(String(enc));
+  var parts=String(enc).split(":"), nonce=b64dec(parts[1]), cipher=b64dec(parts[3]||"");
+  return hmacTag(key,nonce,cipher).then(function(tag){
+    if(tag!==parts[2]) return "⚠️ (পিসটা নষ্ট/বদলানো হয়েছে)";
+    return xorStream(key,nonce,cipher).then(function(plain){ return new TextDecoder().decode(plain); });
+  }).catch(function(){ return "⚠️ (পিস পড়া যায়নি)"; });
+}
+function encryptPieces(pieces){
+  var out=[],step=Promise.resolve();
+  pieces.forEach(function(pc){ step=step.then(function(){ return encryptPiece(pc).then(function(e){ out.push(e); }); }); });
+  return step.then(function(){ return out; });
+}
+function claimSellPiece(productId){
+  return fsQuery(C.sellstock,"productId",productId).then(function(chunks){
+    chunks=chunks.filter(function(c){return c.pieces&&c.pieces.length;})
+      .sort(function(a,b){return String(a.createdAt||"").localeCompare(String(b.createdAt||""));});
+    function tryChunk(i){
+      if(i>=chunks.length) return Promise.resolve(null);
+      var ch=chunks[i], pieces=ch.pieces.slice(), piece=pieces.shift();
+      var step=pieces.length
+        ? fsPut(C.sellstock,ch.id,{pieces:pieces},["pieces"],ch._ut)
+        : fsDeleteCas(C.sellstock,ch.id,ch._ut);
+      return step.then(function(){ return piece; })
+        .catch(function(){ return fsQuery(C.sellstock,"productId",productId).then(function(fresh){
+          chunks=fresh.filter(function(c){return c.pieces&&c.pieces.length;});
+          return tryChunk(0); }); });
+    }
+    return tryChunk(0);
+  }).then(function(piece){
+    if(piece==null) return null;
+    return recountSellStock(productId).then(function(){ return piece; })
+      .catch(function(){ return piece; });
+  });
+}
+function claimSellPieces(productId,qty){
+  var taken=[];
+  function step(){
+    if(taken.length>=qty) return Promise.resolve(taken);
+    return claimSellPiece(productId).then(function(piece){
+      if(piece==null){
+        if(!taken.length) return null;
+        return addSellStock(productId,taken).then(function(){ return null; });
+      }
+      taken.push(piece); return step();
+    });
+  }
+  return step();
+}
+function adjustManualStock(productId,delta){
+  var tries=0;
+  function attempt(){
+    return fsGet(C.sellproducts,productId).then(function(pr){
+      if(!pr) throw new Error("প্রোডাক্ট পাওয়া যায়নি");
+      var nv=Math.max(0,Number(pr.manualStock||0)+delta);
+      if(delta<0&&Number(pr.manualStock||0)<-delta) throw new Error("স্টক শেষ");
+      return fsPut(C.sellproducts,productId,{manualStock:nv},["manualStock"],pr._ut)
+        .then(function(){ return nv; })
+        .catch(function(e){ if(++tries<5) return attempt(); throw e; });
+    });
+  }
+  return attempt();
+}
+function adjustPlanStock(col,productId,planIdx,planLabel,delta){
+  /* প্ল্যানের আলাদা স্টক কমানো/ফেরত — CAS retry, অন্য প্ল্যান/ফিল্ড ছোঁয় না */
+  var tries=0;
+  function attempt(){
+    return fsGet(col,productId).then(function(pr){
+      if(!pr) throw new Error("প্রোডাক্ট পাওয়া যায়নি");
+      var plans=(Array.isArray(pr.plans)?pr.plans:[]).map(function(x){return Object.assign({},x);});
+      var i=Number(planIdx);
+      if(!(i>=0&&i<plans.length)||String(plans[i].label||"")!==String(planLabel||"")){
+        i=plans.findIndex(function(x){return String(x.label||"")===String(planLabel||"");});
+      }
+      if(i<0) throw new Error("প্ল্যানটা পাওয়া যায়নি");
+      var cur=(plans[i].stock===null||plans[i].stock===undefined||plans[i].stock==="")
+        ?null:Math.max(0,parseInt(plans[i].stock,10)||0);
+      if(cur===null) return null; /* আলাদা স্টক বসানো নেই — আগের নিয়ম */
+      if(delta<0&&cur<-delta) throw new Error("স্টক শেষ");
+      plans[i].stock=Math.max(0,cur+delta);
+      return fsPut(col,productId,{plans:plans},["plans"],pr._ut)
+        .then(function(){ return plans[i].stock; })
+        .catch(function(e){ if(++tries<5) return attempt(); throw e; });
+    });
+  }
+  return attempt();
+}
+function adjustPlanStockForce(productId,planIdx,delta){
+  var tries=0;
+  function attempt(){
+    return fsGet(C.sellproducts,productId).then(function(pr){
+      if(!pr) throw new Error("প্রোডাক্ট পাওয়া যায়নি");
+      var plans=(Array.isArray(pr.plans)?pr.plans:[]).map(function(x){return Object.assign({},x);});
+      var i=Number(planIdx);
+      if(!(i>=0&&i<plans.length)) throw new Error("প্ল্যানটা পাওয়া যায়নি");
+      var cur=(plans[i].stock===null||plans[i].stock===undefined||plans[i].stock==="")
+        ?sellTotalStock(pr):Math.max(0,parseInt(plans[i].stock,10)||0);
+      if(delta<0&&cur<-delta) throw new Error("প্ল্যানে স্টক আছে মাত্র "+cur+" পিস");
+      plans[i].stock=Math.max(0,cur+delta);
+      return fsPut(C.sellproducts,productId,{plans:plans},["plans"],pr._ut)
+        .then(function(){ return plans[i].stock; })
+        .catch(function(e){ if(++tries<5) return attempt(); throw e; });
+    });
+  }
+  return attempt();
+}
+
+function recountSellStock(productId){
+  /* stockCount সবসময় আসল পিসের সংখ্যা — যোগ/বিয়োগের অন্ধ হিসাব নয় */
+  return fsQuery(C.sellstock,"productId",productId).then(function(chunks){
+    var n=chunks.reduce(function(a,c){return a+((c.pieces||[]).length);},0);
+    return fsPut(C.sellproducts,productId,{stockCount:n},["stockCount"]).then(function(){ return n; });
+  });
+}
+function addSellStock(productId,newPieces){
+  return fsQuery(C.sellstock,"productId",productId).then(function(chunks){
+    chunks.sort(function(a,b){return String(a.createdAt||"").localeCompare(String(b.createdAt||""));});
+    var queue=newPieces.slice(), step=Promise.resolve();
+    var last=chunks[chunks.length-1];
+    if(last&&last.pieces&&last.pieces.length<200){
+      var take=queue.splice(0,200-last.pieces.length);
+      var merged=last.pieces.concat(take);
+      step=step.then(function(){ return fsPut(C.sellstock,last.id,{pieces:merged},["pieces"],last._ut); });
+    }
+    while(queue.length){
+      (function(part){
+        step=step.then(function(){ return fsPut(C.sellstock,uid2("stk"),
+          {productId:productId,pieces:part,createdAt:new Date().toISOString()}); });
+      })(queue.splice(0,200));
+    }
+    return step.then(function(){ return recountSellStock(productId); });
+  });
+}
+/* ---------- স্টক থেকে আউট (আইডি বের করে শিট ফাইলে ডাউনলোড) ----------
+   আউট করা পিস স্টক chunk থেকে স্থায়ীভাবে মুছে যায় — কাস্টমারের কাছে
+   আর কখনো যাবে না। প্রতিটা chunk CAS দিয়ে বদলানো হয়, তাই একই সময়ে
+   অর্ডার ডেলিভারি হলেও একই পিস দুই জায়গায় যাবে না। */
+function removeStockPieces(productId,opts){
+  opts=opts||{};
+  var removed=[], tries=0;
+  var wantQty=opts.all?Infinity:Math.max(0,parseInt(opts.qty,10)||0);
+  var targets=null;
+  if(opts.encs){ targets={}; opts.encs.forEach(function(e){ targets[e]=(targets[e]||0)+1; }); }
+  function remainingTargets(){ if(!targets) return 0;
+    return Object.keys(targets).reduce(function(a,k){return a+targets[k];},0); }
+  function done(){ return targets?remainingTargets()<=0:removed.length>=wantQty; }
+  function attempt(){
+    if(done()||tries++>40) return Promise.resolve(removed);
+    return fsQuery(C.sellstock,"productId",productId).then(function(chunks){
+      chunks=chunks.filter(function(c){return c.pieces&&c.pieces.length;})
+        .sort(function(a,b){return String(a.createdAt||"").localeCompare(String(b.createdAt||""));});
+      if(!chunks.length) return removed;
+      var step=Promise.resolve(), progressed=false;
+      chunks.forEach(function(ch){
+        step=step.then(function(){
+          if(done()) return;
+          var keep=[], take=[];
+          (ch.pieces||[]).forEach(function(pc){
+            if(targets){
+              if(targets[pc]>0){ targets[pc]--; take.push(pc); } else keep.push(pc);
+            }else if(removed.length+take.length<wantQty){ take.push(pc); }
+            else keep.push(pc);
+          });
+          if(!take.length) return;
+          var put=keep.length
+            ? fsPut(C.sellstock,ch.id,{pieces:keep},["pieces"],ch._ut)
+            : fsDeleteCas(C.sellstock,ch.id,ch._ut);
+          return put.then(function(){ take.forEach(function(pc){removed.push(pc);}); progressed=true; })
+            .catch(function(){ /* CAS ব্যর্থ: এই chunk-এর take ফেরত দিয়ে আবার চেষ্টা */
+              if(targets) take.forEach(function(pc){ targets[pc]=(targets[pc]||0)+1; }); });
+        });
+      });
+      return step.then(function(){
+        if(done()) return removed;
+        if(!progressed&&targets&&remainingTargets()>0){
+          /* টার্গেট পিস আর স্টকে নেই (আগেই সেল/আউট) — অপেক্ষা করে লাভ নেই */
+          return fsQuery(C.sellstock,"productId",productId).then(function(fresh){
+            var present={};
+            fresh.forEach(function(c){(c.pieces||[]).forEach(function(pc){present[pc]=(present[pc]||0)+1;});});
+            var any=false;
+            Object.keys(targets).forEach(function(k){ if(targets[k]>0&&present[k]>0) any=true; });
+            return any?attempt():removed;
+          });
+        }
+        return attempt();
+      });
+    });
+  }
+  return attempt().then(function(encs){
+    return recountSellStock(productId).then(function(n){ return {encs:encs,left:n}; })
+      .catch(function(){ return {encs:encs,left:null}; });
+  });
+}
+function downloadRemovedStock(productTitle,texts,suffix){
+  var rows=texts.map(function(t){ return String(t).split("\t"); });
+  var stamp=new Date().toISOString().slice(0,19).replace(/[:T]/g,"-");
+  var name=String(productTitle||"stock").replace(/[^\w\u0980-\u09FF-]+/g,"-")+"-"+(suffix||"stock-out")+"-"+texts.length+"pcs-"+stamp+".xlsx";
+  var a=document.createElement("a");
+  a.href=URL.createObjectURL(makeXlsxBlob(rows));
+  a.download=name; document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },3000);
+  return name;
+}
+function downloadRemainingStock(productId){
+  /* বাকি থাকা স্টকের শিট ডাউনলোড — স্টক থেকে কিছুই মুছবে না (non-destructive) */
+  var p=S.sellProducts.filter(function(x){return x.id===productId;})[0];
+  toast("⏳ বাকি স্টকের শিট তৈরি হচ্ছে...");
+  fsQuery(C.sellstock,"productId",productId).then(function(chunks){
+    chunks.sort(function(a,b){return String(a.createdAt||"").localeCompare(String(b.createdAt||""));});
+    var encs=[]; chunks.forEach(function(ch){ (ch.pieces||[]).forEach(function(t){ encs.push(t); }); });
+    if(!encs.length){ toast("শিট স্টক খালি ভাই — বাকি পিস নেই"); return null; }
+    var texts=[], step=Promise.resolve();
+    encs.forEach(function(enc){ step=step.then(function(){
+      return decryptPiece(enc).then(function(t){ texts.push(String(t)); }); }); });
+    return step.then(function(){
+      var fname=downloadRemovedStock(p?sellTitle(p):"stock",texts,"remaining-stock");
+      toast("📥 বাকি "+texts.length+" পিসের শিট ডাউনলোড হচ্ছে ("+fname+") — স্টক থেকে কিছুই মোছেনি");
+    });
+  }).catch(function(e){ toast("ডাউনলোড হয়নি: "+e.message); });
+}
+function stockRemoveFlow(productId,opts,label){
+  var p=S.sellProducts.filter(function(x){return x.id===productId;})[0];
+  toast("⏳ স্টক থেকে আউট হচ্ছে...");
+  return removeStockPieces(productId,opts).then(function(res){
+    if(!res.encs.length){ toast("⚠️ স্টকে ওই পিস পাওয়া যায়নি — আগেই সেল/আউট হয়ে গেছে"); return; }
+    var texts=[], step=Promise.resolve();
+    res.encs.forEach(function(enc){ step=step.then(function(){
+      return decryptPiece(enc).then(function(t){ texts.push(String(t)); }); }); });
+    return step.then(function(){
+      S.lastRemovedStock={title:p?sellTitle(p):"stock",texts:texts};
+      var fname=downloadRemovedStock(S.lastRemovedStock.title,texts);
+      S.sellStockPieces=null;
+      reloadAll("✅ "+texts.length+" পিস স্টক থেকে আউট — শিট ফাইল ডাউনলোড হচ্ছে ("+fname+")"+
+        (res.left!=null?" • শিট স্টকে বাকি "+res.left+" পিস":""));
+      setTimeout(loadSellStockPieces,600);
+    });
+  }).catch(function(e){ toast("আউট হয়নি: "+e.message); });
+}
+function parseStockText(text,isCsv){
+  var lines=String(text||"").split(/\r?\n/), out=[];
+  lines.forEach(function(ln,i){
+    if(!ln.trim()) return;
+    var cells;
+    if(isCsv){
+      cells=[]; var cur="",q=false;
+      for(var j=0;j<ln.length;j++){ var ch=ln[j];
+        if(q){ if(ch==='"'){ if(ln[j+1]==='"'){cur+='"';j++;} else q=false; } else cur+=ch; }
+        else if(ch==='"') q=true;
+        else if(ch===","||ch==="\t"||ch===";"){ cells.push(cur.trim()); cur=""; }
+        else cur+=ch; }
+      cells.push(cur.trim());
+    } else cells=ln.split("\t").map(function(x){return x.trim();});
+    if(!cells[0]) return;
+    if(i===0&&cells.length>=2&&/^(email|e-mail|account|id|name|username|user|password|login|আইডি|নাম|অ্যাকাউন্ট)$/i.test(cells[0])
+       &&/^(email|e-mail|account|id|name|username|user|password|login|পাসওয়ার্ড)$/i.test(cells[1]||"")) return;
+    out.push(cells.join("\t"));
+  });
+  return out;
+}
+function parseXlsx(buf){
+  var dv=new DataView(buf), u8=new Uint8Array(buf), entries={};
+  var eocd=-1;
+  for(var i=buf.byteLength-22;i>=0;i--){ if(dv.getUint32(i,true)===0x06054b50){ eocd=i; break; } }
+  if(eocd<0) return Promise.reject(new Error("ফাইলটা পড়া যায়নি"));
+  var count=dv.getUint16(eocd+10,true), off=dv.getUint32(eocd+16,true);
+  for(var n=0;n<count;n++){
+    var method=dv.getUint16(off+10,true), csize=dv.getUint32(off+20,true);
+    var nlen=dv.getUint16(off+28,true), elen=dv.getUint16(off+30,true), clen=dv.getUint16(off+32,true);
+    var name=new TextDecoder().decode(u8.slice(off+46,off+46+nlen));
+    var lho=dv.getUint32(off+42,true);
+    var lnlen=dv.getUint16(lho+26,true), lelen=dv.getUint16(lho+28,true);
+    entries[name]={method:method,data:u8.slice(lho+30+lnlen+lelen,lho+30+lnlen+lelen+csize)};
+    off+=46+nlen+elen+clen;
+  }
+  function entryText(name){
+    var e=entries[name]; if(!e) return Promise.resolve("");
+    if(e.method===0) return Promise.resolve(new TextDecoder().decode(e.data));
+    var ds=new DecompressionStream("deflate-raw");
+    return new Response(new Blob([e.data]).stream().pipeThrough(ds)).text();
+  }
+  var sheetName=Object.keys(entries).filter(function(k){return /^xl\/worksheets\/sheet\d+\.xml$/.test(k);})[0];
+  return Promise.all([entryText("xl/sharedStrings.xml"),entryText(sheetName||"")]).then(function(r){
+    var shared=[];
+    if(r[0]){ var doc=new DOMParser().parseFromString(r[0],"text/xml");
+      Array.prototype.forEach.call(doc.getElementsByTagName("si"),function(si){
+        shared.push(Array.prototype.map.call(si.getElementsByTagName("t"),function(t){return t.textContent;}).join("")); }); }
+    var out=[], sdoc=new DOMParser().parseFromString(r[1],"text/xml");
+    Array.prototype.forEach.call(sdoc.getElementsByTagName("row"),function(row,i){
+      var cells={};
+      Array.prototype.forEach.call(row.getElementsByTagName("c"),function(c){
+        var ref=c.getAttribute("r")||"", letters=ref.replace(/\d+$/,"");
+        if(!letters) return;
+        var idx=0; for(var k=0;k<letters.length;k++) idx=idx*26+(letters.charCodeAt(k)-64);
+        idx-=1;
+        var vEl=c.getElementsByTagName("v")[0], isEl=c.getElementsByTagName("is")[0], val="";
+        if(c.getAttribute("t")==="s"&&vEl) val=shared[parseInt(vEl.textContent,10)]||"";
+        else if(isEl) val=Array.prototype.map.call(isEl.getElementsByTagName("t"),function(t){return t.textContent;}).join("");
+        else if(vEl) val=vEl.textContent;
+        cells[idx]=String(val||"").trim();
+      });
+      var keys=Object.keys(cells); if(!keys.length) return;
+      var width=Math.max.apply(null,keys.map(Number))+1, arr=[];
+      for(var m=0;m<width;m++) arr.push(cells[m]||"");
+      if(!arr[0]) return;
+      if(i===0&&arr.length>=2&&/^(email|e-mail|account|id|name|username|user|password|login)$/i.test(arr[0])
+         &&/^(email|e-mail|account|id|name|username|user|password|login)$/i.test(arr[1]||"")) return;
+      out.push(arr.join("\t"));
+    });
+    return out;
+  });
+}
+function parseStockFile(file){
+  var nm=(file.name||"").toLowerCase();
+  if(/\.xlsx$/.test(nm)) return file.arrayBuffer().then(parseXlsx);
+  return file.text().then(function(t){ return parseStockText(t,/\.(csv|tsv)$/.test(nm)); });
+}
+
+function googleSheetCsvUrl(link){
+  var u=String(link||"").trim();
+  var pub=u.match(/docs\.google\.com\/spreadsheets\/d\/e\/([A-Za-z0-9_-]+)/);
+  if(pub) return "https://docs.google.com/spreadsheets/d/e/"+pub[1]+"/pub?output=csv";
+  var m=u.match(/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)/);
+  if(!m) return "";
+  var gid=(u.match(/[?#&]gid=(\d+)/)||[])[1];
+  return "https://docs.google.com/spreadsheets/d/"+m[1]+"/export?format=csv"+(gid?"&gid="+gid:"");
+}
+function saveSheetLink(productId,link){
+  /* পাবলিক লিংকটা প্রোডাক্টে সেভ থাকে, যাতে watcher পরে নিজে নিজে সিঙ্ক করতে পারে */
+  if(!productId||!link) return Promise.resolve();
+  var patch={sheetLink:String(link).trim(),sheetLinkSavedAt:new Date().toISOString(),sheetSyncStatus:"saved"};
+  return fsPut(C.sellproducts,productId,patch,Object.keys(patch));
+}
+function addStockPiecesFlow(pieces,msg,sheetLink){
+  var pid=S.sellStockFor;
+  if(!pieces.length){
+    if(sheetLink) return saveSheetLink(pid,sheetLink).then(function(){
+      if(msg) msg.textContent="🔗 লিংকটা সেভ হয়ে গেছে — শিটে পরে অ্যাকাউন্ট যোগ করলে অটো সিঙ্ক হবে। এখন শিটে কোনো পিস পাওয়া যায়নি (A ঘরে প্রতি লাইনে এক পিস থাকতে হবে)।";
+      reloadAll("🔗 শিটের লিংক সেভ হয়েছে");
+    }).catch(function(e){ if(msg) msg.textContent="⚠️ লিংক সেভ হয়নি: "+e.message; });
+    if(msg) msg.textContent="⚠️ কোনো স্টক পাওয়া যায়নি। A ঘরে প্রতি লাইনে এক পিস থাকতে হবে।"; return Promise.resolve();
+  }
+  if(!confirm(pieces.length+" পিস স্টক পাওয়া গেছে। যোগ করবেন?")){ if(msg) msg.textContent=""; return Promise.resolve(); }
+  toast("⏳ স্টক যোগ হচ্ছে...");
+  return encryptPieces(pieces).then(function(enc){ return addSellStock(pid,enc); }).then(function(n){
+    var linkStep=sheetLink?saveSheetLink(pid,sheetLink).catch(function(){ toast("⚠️ স্টক যোগ হয়েছে, কিন্তু লিংকটা সেভ হয়নি — লিংকটা আবার দিন ভাই"); }):Promise.resolve();
+    return linkStep.then(function(){
+      S.sellStockPieces=null; reloadAll("✅ "+pieces.length+" পিস স্টক যোগ হয়েছে, শিটে এখন আসল পিস "+n+"টা"+(sheetLink?" • 🔗 লিংক সেভ হয়েছে, পরে শিটে যোগ/বাদ দিলে অটো সিঙ্ক হবে":""));
+      setTimeout(loadSellStockPieces,600);
+    });
+  });
+}
+/* ---------- প্রিমিয়াম লোডিং পেজ ---------- */
+function splashHtml(){
+  var st=S.settings||{};
+  return '<div class="splash">'+
+  '<span class="spark" style="top:16%;left:13%">✨</span><span class="spark" style="top:22%;right:14%;animation-delay:.5s">💎</span>'+
+  '<span class="spark" style="bottom:24%;left:17%;animation-delay:1s">⭐</span><span class="spark" style="bottom:18%;right:12%;animation-delay:1.4s">✨</span>'+
+  '<div class="slogo">'+(st.logo?'<img src="'+st.logo+'">':"🛍️")+'</div>'+
+  '<div class="sname">'+esc(st.appName||"𝐌𝐚𝐫𝐤𝐞𝐭𝐍𝐨𝐯𝐚 𝐒𝐭𝐨𝐫𝐞")+'</div>'+
+  '<div class="stag">ওয়েবসাইট • মিনি অ্যাপ • টেলিগ্রাম বট • অ্যাপ • টুলস, VPN - Proxy - Meil - এই জিনিসগুলো পাওয়া যাবে</div>'+
+  '<div class="sbar"><i></i></div><div class="sdots">লোড হচ্ছে<b>.</b><b>.</b><b>.</b></div></div>';
+}
+function showSplash(){ document.getElementById("app").innerHTML=splashHtml(); }
+function pageHome(){
+  var st=S.settings, me=S.me||{balance:0,name:""};
+  var h=topbar();
+  var f=S.catFilter||"all";
+  h+='<h2 class="sec">🗂 ক্যাটাগরি</h2><div class="cats">'+
+     '<button class="catbtn '+(f==="all"?"on":"")+'" data-act="cat" data-v="all">সব প্রোডাক্ট</button>'+
+     S.cats.filter(function(c){return c.active!==false;}).map(function(c){
+       return '<button class="catbtn '+(f==="dev:"+c.id?"on":"")+'" data-act="cat" data-v="dev:'+c.id+'">'+
+         esc(c.icon||"📦")+" "+esc(c.name)+"</button>"; }).join("")+
+     S.sellCats.filter(function(c){return c.active!==false;}).map(function(c){
+       return '<button class="catbtn '+(f==="sell:"+c.id?"on":"")+'" data-act="cat" data-v="sell:'+c.id+'">'+
+         esc(c.icon||"🛍️")+" "+esc(c.name)+"</button>"; }).join("")+"</div>";
+  var cards=[];
+  if(f==="all"||f.indexOf("dev:")===0)
+    S.products.filter(function(x){ return x.active!==false&&(f==="all"||x.categoryId===f.slice(4)); })
+      .forEach(function(x){ cards.push(productCard(x)); });
+  if(f==="all"||f.indexOf("sell:")===0){
+    var sellCatsOn=S.sellCats.filter(function(c){return c.active!==false;});
+    S.sellProducts.filter(function(x){ return sellVisible(x)&&
+      (f==="all"||x.categoryId===f.slice(5))&&
+      sellCatsOn.some(function(c){return c.id===x.categoryId;}); })
+      .forEach(function(x){ cards.push(sellProductCard(x)); });
+  }
+  var selName=f==="all"?"🛒 সব প্রোডাক্ট":("🛒 "+esc(f.indexOf("sell:")===0?sellCatName(f.slice(5)):catName(f.slice(4))));
+  h+='<h2 class="sec">'+selName+'</h2>';
+  h+= cards.length? '<div class="grid">'+cards.join("")+"</div>"
+                 : '<div class="empty">এই ক্যাটাগরিতে এখন প্রোডাক্ট নেই।</div>';
+  return h;
+}
+var PRODUCT_TYPES={website:"ওয়েবসাইট",miniapp:"মিনি অ্যাপ",bot:"টেলিগ্রাম বট",other:"অন্যান্য"};
+function productType(p){
+  if(p.type&&PRODUCT_TYPES[p.type]) return p.type;
+  var cat=catName(p.categoryId)||"", t=String(p.title||"");
+  if(/মিনি\s*অ্যাপ/.test(cat)) return "miniapp";
+  if(/টেলিগ্রাম\s*বট/.test(cat)) return "bot";
+  if(/ওয়েবসাইট/.test(cat)) return "website";
+  if(/mini\s*app|মিনি\s*অ্যাপ/i.test(t)) return "miniapp";
+  if(/telegram|টেলিগ্রাম|\bbot\b|বট/i.test(t)) return "bot";
+  if(/website|ওয়েবসাইট/i.test(t)) return "website";
+  return "other";
+}
+/* হোস্টসহ লাইভে ক্রেতা দেবে: মিনি অ্যাপ=বটের টোকেন+বটের লিংক, টেলিগ্রাম বট=টোকেন+লিংক+অ্যাডমিন আইডি, বাকি=কিছুই না */
+function hostedFieldsFor(p){
+  var ty=productType(p);
+  var token={key:"botToken",label:"বটের টোকেন",ph:"BotFather থেকে পাওয়া টোকেনটা বসান"};
+  var link={key:"botLink",label:"বটের লিংক",ph:"যেমন: t.me/YourBot"};
+  if(ty==="miniapp") return [token,link];
+  if(ty==="bot") return [token,link,
+    {key:"adminId",label:"অ্যাডমিন আইডি",ph:"আপনার টেলিগ্রাম অ্যাডমিন আইডি বসান"}];
+  return [];
+}
+/* অর্ডারের ধরন: নতুন অর্ডারে ptype সেভ থাকে, পুরনো অর্ডারে প্রোডাক্ট/টাইটেল থেকে ধরা হয় */
+function orderType(o){
+  if(o.ptype&&PRODUCT_TYPES[o.ptype]) return o.ptype;
+  var p=S.products.filter(function(x){return x.id===o.productId;})[0];
+  if(p) return productType(p);
+  var t=String(o.title||"");
+  if(/mini\s*app|মিনি\s*অ্যাপ/i.test(t)) return "miniapp";
+  if(/telegram|টেলিগ্রাম|\bbot\b|বট/i.test(t)) return "bot";
+  if(/website|ওয়েবসাইট/i.test(t)) return "website";
+  return "other";
+}
+/* ডেলিভারি নিয়ম: ওয়েবসাইট/মিনি অ্যাপ = ইউজার লিংক অবশ্যই (অ্যাডমিন লিংক+মেসেজ ইচ্ছা হলে);
+   টেলিগ্রাম বট/টুলস = শুধু ডেলিভারি মেসেজ অবশ্যই, লিংক লাগবে না */
+function deliveryNeedsLink(ty){ return ty==="website"||ty==="miniapp"; }
+function buyPrice(p){
+  if(S.buyKind==="sell") return Math.round(sellRate(p)*Math.max(1,Number(S.sellQty||1))*100)/100;
+  var pl=selPlan(p);
+  if(pl){ var diff=(S.buyOpt==="host"&&Number(p.priceHost||0)>0)?Math.max(0,Number(p.priceHost)-Number(p.priceFile||0)):0;
+    return Math.round((pl.price+diff)*100)/100; }
+  return S.buyOpt==="host"?Number(p.priceHost||0):Number(p.priceFile||0);
+}
+function sellIsManual(p,qty){ return p.mode==="manual"&&qty>sellSheetStock(p); }
+function buyProductObj(){
+  var list=S.buyKind==="sell"?S.sellProducts:S.products;
+  return list.filter(function(x){return x.id===S.buyId;})[0];
+}
+function refreshPlanUi(p){
+  var pl=selPlan(p), badge=document.getElementById("plan-badge"), bp=document.getElementById("plan-price");
+  if(badge) badge.innerHTML=pl?'<span class="planbadge">'+esc(pl.label)+'</span>':"";
+  if(bp) bp.textContent=pl?taka(S.buyKind==="sell"?pl.price:buyPrice(p)):"";
+  var row=document.getElementById("plan-row");
+  if(row) Array.prototype.forEach.call(row.querySelectorAll(".planbtn"),function(b,i){b.classList.toggle("on",i===Number(S.buyPlanIdx||0));});
+  var sr=document.getElementById("sell-rate"); if(sr) sr.textContent=taka(sellRate(p))+"/পিস";
+  var ss=document.getElementById("sell-stock");
+  if(ss){ var _av=sellAvailStock(p), _ps=planStockOf(pl);
+    ss.innerHTML=(_ps!==null?("🏷️ "+esc(pl.label)+" প্ল্যানে স্টক: "):"স্টক: ")+
+      (_av>0?("<b>"+_av+" পিস</b>"):"<b>স্টক নাই (0 পিস)</b>"); }
+  var sc=document.getElementById("sell-can");
+  if(sc) sc.textContent=sellCanTake(p)+" পিস";
+  var psl=document.getElementById("plan-stock-line");
+  if(psl){ var _ds=planStockOf(pl);
+    psl.innerHTML=_ds===null?"":("📦 <b>"+esc(pl.label)+"</b> প্ল্যানে স্টক: "+
+      (_ds>0?("<b>"+_ds+" পিস</b>"):"<b>স্টক নাই</b> — এই প্ল্যান এখন অর্ডার করা যাবে না, অন্য প্ল্যান বাছুন।")); }
+  var ofp=document.getElementById("op-file-price"); if(ofp&&S.buyKind!=="sell") ofp.textContent=taka(selPlan(p)?selPlan(p).price:Number(p.priceFile||0));
+}
+function updateBuyMsg(){
+  var p=buyProductObj(); if(p) refreshPlanUi(p);
+  var box=document.getElementById("buy-msg"); if(!p||!box) return;
+  var price=buyPrice(p), bal=Number(S.me?S.me.balance||0:0), short=Math.max(0,Math.round((price-bal)*100)/100);
+  var depBtn=document.getElementById("buy-deposit-btn"); box.style.display="";
+  if(S.buyKind==="sell"&&sellAvailStock(p)<=0){
+    box.className="buymsg warn";
+    box.innerHTML="😔 <b>দুঃখিত, "+(selPlan(p)?esc(selPlan(p).label)+" প্ল্যানের ":"")+"স্টক শেষ।</b> "+
+      (prodPlans(p).length>1?"অন্য প্ল্যানে টিপ দিয়ে দেখুন, অথবা স্টক আসলে আবার দেখুন।":"স্টক আসলে আবার দেখুন।");
+    if(depBtn) depBtn.style.display="none";
+  } else if(S.buyKind==="sell"&&Number(S.sellQty||0)<sellMinQty(p)){
+    box.className="buymsg warn";
+    box.innerHTML="⚠️ <b>কমপক্ষে "+sellMinQty(p)+" পিস নিতে হবে।</b>";
+    if(depBtn) depBtn.style.display="none";
+  } else if(S.buyKind==="sell"&&Number(S.sellQty||0)>sellAvailStock(p)){
+    box.className="buymsg warn";
+    box.innerHTML="⚠️ <b>"+(selPlan(p)?esc(selPlan(p).label)+" প্ল্যানে ":"")+"স্টকে আছে মাত্র "+sellAvailStock(p)+" পিস।</b> এর মধ্যে পরিমাণ বাছুন।";
+    if(depBtn) depBtn.style.display="none";
+  } else if(!price){
+    box.className="buymsg warn";
+    box.innerHTML="⚠️ এই অপশনের দাম এখনো বসানো হয়নি, তাই এখন কেনা যাবে না। সাপোর্টে জানান।";
+    if(depBtn) depBtn.style.display="none";
+  } else if(short>0){
+    box.className="buymsg warn";
+    box.innerHTML="⚠️ <b>ব্যালেন্স কম আছে ভাই, আগে ডিপোজিট করুন।</b><br>"+
+      (S.buyKind==="sell"?(esc(sellTitle(p))+(selPlan(p)?" • "+esc(selPlan(p).label):"")+" — "+S.sellQty+" পিস"):(selPlan(p)?esc(selPlan(p).label)+" • ":"")+(S.buyOpt==="host"?"🚀 হোস্টসহ লাইভ":"💻 শুধু কোডিং ফাইল"))+" মোট দাম: <b>"+taka(price)+"</b><br>"+
+      "আপনার ব্যালেন্স: <b>"+taka(bal)+"</b><br>"+
+      "আরো <b>"+taka(short)+"</b> ডিপোজিট করুন (নিচের ডিপোজিট বাটনে), তারপর কিনতে পারবেন।";
+    if(depBtn){ depBtn.style.display="block"; depBtn.textContent="💰 আরো "+taka(short)+" ডিপোজিট করুন"; }
+    S.depPrefill=short;
+  } else {
+    box.className=""; box.innerHTML=""; box.style.display="none";
+    if(depBtn) depBtn.style.display="none";
+    S.depPrefill=0;
+  }
+}
+function showBuyError(msg){
+  var box=document.getElementById("buy-msg");
+  if(box){ box.className="buymsg warn"; box.innerHTML="⚠️ <b>"+esc(msg)+"</b>"; box.scrollIntoView({behavior:"smooth",block:"center"}); }
+  toast(msg);
+}
+function openProduct(id){
+  var p=S.products.filter(function(x){return x.id===id;})[0]; if(!p) return;
+  S.buyOpt="file"; S.buyId=id; S.buyKind="dev"; S.buyPlanIdx=0;
+  var h='<div class="modalbg" data-act="closemodalbg"><div class="modal"><button class="modal-close" data-act="closemodal" aria-label="বন্ধ করুন / ফিরে যান" title="বন্ধ করুন">✕</button>';
+  h+='<div class="thumb">'+(p.image?'<img src="'+p.image+'">':catIcon(p.categoryId))+"</div>";
+  h+='<div style="font-size:19px;font-weight:700">'+esc(p.title)+'<span id="plan-badge"></span></div><div class="small">'+esc(catName(p.categoryId))+"</div>";
+  h+='<div class="bigprice" id="plan-price"></div>';
+  if(p.desc) h+='<p style="font-size:14.5px;line-height:1.55">'+esc(p.desc).replace(/\n/g,"<br>")+"</p>";
+  h+=plansHtml(p);
+  h+='<div class="small" id="plan-stock-line" style="margin-top:8px;font-weight:700"></div>';
+  h+='<div class="small" style="margin-top:10px">👇 কোনটা নেবেন, ট্যাপ করে সিলেক্ট করুন:</div>';
+  h+='<div class="optbox on" id="opt-file" data-act="buyopt" data-v="file"><div class="ot">💻 শুধু কোডিং ফাইল</div>'+
+     '<div class="op" id="op-file-price">'+taka(buyPrice(p))+'</div><div class="od">কেনার সঙ্গে সঙ্গে ফাইল অটোমেটিক পেয়ে যাবেন, ডাউনলোড করতে পারবেন।</div></div>';
+  var hFields=prodBuyerFields(p).length?[]:hostedFieldsFor(p);
+  if(p.priceHost) h+='<div class="optbox" id="opt-host" data-act="buyopt" data-v="host"><div class="ot">🚀 হোস্টসহ লাইভ (অল ক্লিয়ার)</div>'+
+     '<div class="op">'+taka(p.priceHost)+'</div><div class="od">আমরা হোস্ট করে সম্পূর্ণ লাইভ করে লিংক দিয়ে দেবো।'+
+     (prodBuyerFields(p).length?" নিচের ডিটেইলসগুলো সিরিয়াল অনুযায়ী দিলেই হবে।"
+       :hFields.length?" শুধু "+hFields.map(function(f){return f.label;}).join(" আর ")+" দিলেই হবে, আর কিছু লাগবে না।"
+                    :" কোনো তথ্য দিতে হবে না — শুধু রিকোয়েস্ট পাঠালেই হবে।")+'</div></div>';
+  if(p.priceHost){
+    h+='<div id="host-form" style="display:none">';
+    if(hFields.length){
+      h+='<div class="notice">🚀 হোস্ট করে লাইভ করার জন্য শুধু নিচের '+(hFields.length===3?"তিনটা":hFields.length===2?"দুইটা":"একটা")+' জিনিস দিন। রিকোয়েস্ট পাঠালেই আমরা লাইভ করে হিস্ট্রিতে জানিয়ে দেবো।</div>';
+      hFields.forEach(function(f){
+        h+='<label class="fl">'+esc(f.label)+' *</label><input class="host-field" data-k="'+f.key+'" placeholder="'+esc(f.ph)+'">';
+      });
+    } else if(prodBuyerFields(p).length){
+      h+='<div class="notice">🚀 উপরের ডিটেইলসগুলো সিরিয়াল অনুযায়ী দিয়ে <b>রিকোয়েস্ট পাঠান</b> বাটনে ট্যাপ করুন।</div>';
+    } else {
+      h+='<div class="notice">🚀 কোনো তথ্য দিতে হবে না ভাই। নিচের <b>রিকোয়েস্ট পাঠান</b> বাটনে ট্যাপ করলেই রিকোয়েস্ট আমাদের কাছে পৌঁছে যাবে, লাইভ করে হিস্ট্রিতে জানিয়ে দেবো।</div>';
+    }
+    h+='</div>';
+  }
+  h+=buyerDetailsFormHtml(p);
+  h+='<div class="small">আপনার ব্যালেন্স: <b style="color:#ffd76a">'+taka(S.me?S.me.balance:0)+"</b></div>";
+  h+='<div id="buy-msg"></div>';
+  h+='<button class="btn btn-main" id="buy-btn" data-act="buy" data-v="'+p.id+'">🛒 এখনই কিনুন</button>';
+  h+='<button class="btn btn-ghost" data-act="closemodal">বন্ধ করুন</button></div></div>';
+  document.getElementById("modal").innerHTML=h;
+  updateBuyMsg();
+}
+
+var _sellStockRefreshing=false;
+function refreshSellStockFresh(){
+  if(_sellStockRefreshing) return Promise.resolve();
+  _sellStockRefreshing=true;
+  return fsList(C.sellproducts).then(function(rows){
+    var byId={}; (rows||[]).forEach(function(r){ byId[r.id]=r; });
+    var changed=false;
+    (S.sellProducts||[]).forEach(function(p){
+      var r=byId[p.id]; if(!r) return;
+      ["stockCount","manualStock","mode","plans","active"].forEach(function(k){
+        if(JSON.stringify(p[k])!==JSON.stringify(r[k])){ p[k]=r[k]; changed=true; }
+      });
+    });
+    if(changed){
+      var p2=buyProductObj();
+      var se=document.getElementById("sell-stock"), ce=document.getElementById("sell-can");
+      if(p2&&S.buyKind==="sell"&&se){ se.innerHTML="স্টক: <b>"+sellAvailStock(p2)+" পিস</b>"; if(ce) ce.textContent=sellCanTake(p2)+" পিস"; updateBuyMsg(); }
+      else if(!document.getElementById("modal").innerHTML) render();
+      saveCache();
+    }
+  }).catch(function(){}).then(function(){ _sellStockRefreshing=false; });
+}
+function openSellProduct(id){
+  var p=S.sellProducts.filter(function(x){return x.id===id;})[0]; if(!p) return;
+  S.buyId=id; S.buyKind="sell"; S.sellFmt="sheet"; S.buyPlanIdx=0;
+  var stock=sellAvailStock(p), anyStock=sellAnyStock(p), canTake=sellCanTake(p), minQ=sellMinQty(p);
+  S.sellQty=Math.max(minQ,1);
+  var bal=Number(S.me?S.me.balance||0:0);
+  var h='<div class="modalbg" data-act="closemodalbg"><div class="modal"><button class="modal-close" data-act="closemodal" aria-label="বন্ধ করুন / ফিরে যান" title="বন্ধ করুন">✕</button>';
+  h+='<div class="thumb">'+(p.image?'<img src="'+p.image+'">':sellCatIcon(p.categoryId))+"</div>";
+  h+='<div style="font-size:19px;font-weight:700">💎 '+esc(sellTitle(p))+'<span id="plan-badge"></span></div><div class="small">📁 '+esc(sellCatName(p.categoryId))+"</div>";
+  h+='<div class="bigprice" id="plan-price"></div>';
+  if(p.desc) h+='<p style="font-size:14.5px;line-height:1.55">'+esc(p.desc).replace(/\n/g,"<br>")+"</p>";
+  h+=plansHtml(p);
+  h+='<div class="panel" style="margin:10px 0">💰 রেট: <b id="sell-rate">'+taka(sellRate(p))+'/পিস</b>'+
+     '<br>📦 <span id="sell-stock">স্টক: <b>'+stock+' পিস</b></span> • ✅ নিতে পারবেন <b id="sell-can">'+canTake+' পিস</b> • ⚠️ কমপক্ষে <b>'+minQ+' পিস</b>'+
+     (Number(p.durationDays||0)>0?'<br>⏳ ব্যবহার করা যাবে: <b>'+Number(p.durationDays)+' দিন</b>':"")+
+     '<br>💰 আপনার ব্যালেন্স: <b>'+taka(bal)+'</b></div>';
+  if(anyStock<=0){
+    h+='<div class="buymsg warn">😔 দুঃখিত, এই অ্যাকাউন্টের স্টক শেষ।</div>';
+  } else {
+    h+='<div class="small">👇 কত পিস নিবেন, বাছুন:</div><div class="cats" id="sell-qty-btns">';
+    [1,2,5,10,20,50].filter(function(q){return q>=minQ&&q<=canTake;}).forEach(function(q){
+      h+='<button class="catbtn'+(S.sellQty===q?" on":"")+'" data-act="sellqty" data-v="'+q+'">'+q+' পিস — '+taka(sellRate(p)*q)+'</button>';
+    });
+    if(canTake>minQ) h+='<button class="catbtn" data-act="sellqty" data-v="all">💎 যত পিস নিতে পারব সব ('+canTake+' পিস) — '+taka(sellRate(p)*canTake)+'</button>';
+    h+='</div><label class="fl">✏️ নিজে সংখ্যা লিখে নিন (কমপক্ষে '+minQ+' পিস)</label>'+
+       '<input id="sell-qty" type="number" inputmode="numeric" min="'+minQ+'" value="'+S.sellQty+'" oninput="sellQtyInput(this.value)">';
+    h+='<div id="sell-fmt-wrap"></div>';
+  }
+  if(anyStock>0) h+=buyerDetailsFormHtml(p);
+  h+='<div id="buy-msg"></div>';
+  if(anyStock>0) h+='<button class="btn btn-main" id="buy-btn" data-act="buy" data-v="'+p.id+'">🛒 কিনুন</button>';
+  h+='<button class="btn btn-ghost" data-act="closemodal">বন্ধ করুন</button></div></div>';
+  document.getElementById("modal").innerHTML=h;
+  renderSellFmt(); updateBuyMsg(); refreshSellStockFresh();
+}
+function renderSellFmt(){
+  var p=buyProductObj(), wrap=document.getElementById("sell-fmt-wrap");
+  if(!p||!wrap||S.buyKind!=="sell") return;
+  var qty=Number(S.sellQty||1);
+  if(sellIsManual(p,qty)){
+    wrap.innerHTML='<div class="notice">🤝 এই পরিমাণে অ্যাডমিন নিজে হাতে অ্যাকাউন্ট পাঠিয়ে দিবেন। কিনলে অর্ডার হয়ে যাবে, একটু অপেক্ষা করতে হবে।</div>';
+  } else {
+    wrap.innerHTML='<div class="small" style="margin-top:10px">প্রোডাক্ট <b>কীভাবে নিবেন</b>? একটা কার্ডে ট্যাপ করুন — যেটা সিলেক্ট করবেন, সেভাবেই অটোমেটিক ডেলিভারি হবে।</div>'+
+      '<div class="optbox'+(S.sellFmt==="text"?" on":"")+'" data-act="sellfmt" data-v="text"><div class="ot">📝 টেক্সট আকারে</div>'+
+      '<div class="od">বটের ইনবক্সে লেখা আকারে আসবে, প্রতিটা পিসে টিপ দিলে কপি হবে।</div></div>'+
+      '<div class="optbox'+(S.sellFmt==="sheet"?" on":"")+'" data-act="sellfmt" data-v="sheet"><div class="ot">📊 গুগল শিট ফাইলে</div>'+
+      '<div class="od">গুগল শিট ফাইলটা বটের ইনবক্সে যাবে, খুলে A, B ঘরে সব দেখতে পারবেন।</div></div>';
+  }
+  var bb=document.getElementById("buy-btn");
+  if(bb) bb.textContent=sellIsManual(p,qty)?"🤝 অর্ডার করুন":"🛒 কিনুন — "+taka(buyPrice(p));
+}
+function sellQtyInput(val){
+  var n=parseInt(String(val).replace(/[^0-9]/g,""),10);
+  S.sellQty=isNaN(n)?0:n;
+  var btns=document.querySelectorAll("#sell-qty-btns .catbtn");
+  Array.prototype.forEach.call(btns,function(b){ b.classList.toggle("on",Number(b.getAttribute("data-v"))===S.sellQty); });
+  renderSellFmt(); updateBuyMsg();
+}
+function closeModal(){ document.getElementById("modal").innerHTML=""; }
+function doSellBuy(p){
+  var _bd=collectBuyerDetails(p);
+  if(_bd.missing){ blockMissingBuyerDetail(_bd.missing); return; }
+  var qty=Number(S.sellQty||0), minQ=sellMinQty(p), stock=sellAvailStock(p);
+  if(stock<=0){ updateBuyMsg(); toast("এই প্ল্যানে স্টক নাই ভাই"); return; }
+  if(qty<minQ){ updateBuyMsg(); toast("কমপক্ষে "+minQ+" পিস নিতে হবে"); return; }
+  if(qty>stock){ updateBuyMsg(); toast("স্টকে আছে মাত্র "+stock+" পিস"); return; }
+  var total=buyPrice(p), bal=Number(S.me.balance||0);
+  if(bal<total){ updateBuyMsg(); toast("ব্যালেন্স কম আছে ভাই, আরো "+taka(total-bal)+" ডিপোজিট করুন"); return; }
+  var manual=sellIsManual(p,qty);
+  var _pl=selPlan(p), _plIdx=selPlanIdx(p), _plStock=planStockOf(_pl);
+  if(!confirm(sellTitle(p)+(_pl?" • প্ল্যান: "+_pl.label:"")+" — "+qty+" পিস কিনবেন?\nরেট: "+taka(sellRate(p))+" • মোট দাম: "+taka(total)+
+    "\nকেনার পর ব্যালেন্স থাকবে: "+taka(bal-total)+
+    (manual?"\nকিনলে অ্যাডমিন নিজে হাতে অ্যাকাউন্ট পাঠিয়ে দিবেন।"
+           :"\nডেলিভারি: "+(S.sellFmt==="text"?"📝 টেক্সট আকারে":"📊 গুগল শিট ফাইলে")+" বটের ইনবক্সে যাবে।"))) return;
+  toast("⏳ কেনা হচ্ছে...");
+  changeBalance(S.me.id,-total,false,"purchase",sellTitle(p)).then(function(nb){
+    S.me.balance=nb;
+    /* আলাদা প্ল্যান-স্টক থাকলে ওখান থেকেই কমবে (ম্যানুয়াল স্টক থেকে আবার না);
+       না থাকলে আগের নিয়ম: ম্যানুয়াল হলে manualStock, অটো হলে শিট পিস। */
+    var reserve=(_plStock!==null?adjustPlanStock(C.sellproducts,p.id,_plIdx,_pl.label,-qty):Promise.resolve(0))
+      .then(function(){ return manual?adjustManualStock(p.id,-qty):0; });
+    return reserve.then(function(){
+      var order={ uid:S.me.id, userName:S.me.name||"", tgId:S.me.tgId||"", productId:p.id,
+        title:sellTitle(p), option:manual?"manual":"instant", kind:"sell",
+        qty:qty, unitPrice:sellRate(p), price:total, planLabel:_pl?_pl.label:"", planPrice:_pl?_pl.price:0, planIdx:_plIdx, planStockUsed:_plStock!==null, deliveryFmt:manual?"":S.sellFmt, stockAtOrder:stock, balanceAfter:nb,
+        status:"pending-delivery", buyerInfo:_bd.details, buyerDetails:_bd.details, buyerDocs:[], groupNotified:false,
+        deliveryText:"", deliveryItems:[], deliveryItemsEnc:[], botSent:false,
+        liveLink:"", userLink:"", adminLink:"", deliveryMsg:"", ptype:"other",
+        createdAt:new Date().toISOString() };
+      var oid=uid2("ord");
+      return fsPut(C.orders,oid,order).then(function(){
+        order.id=oid; S.myOrders=[order].concat(S.myOrders||[]);
+        if(_plStock!==null&&Array.isArray(p.plans)&&p.plans[_plIdx]) p.plans[_plIdx].stock=Math.max(0,_plStock-qty);
+        if(manual) p.manualStock=Math.max(0,Number(p.manualStock||0)-qty);
+        S.page="history"; render();
+        showInboxSuccess(sellTitle(p)+(_pl?" • "+_pl.label:"")+" — "+qty+" পিস",
+          manual?"অ্যাডমিন নিজে হাতে অ্যাকাউন্ট পাঠিয়ে দিবেন — ডেলিভারি হলেই বটের ইনবক্সে জানিয়ে দেওয়া হবে, একটু অপেক্ষা করুন।"
+                :"ডেলিভারি এক মিনিটের মধ্যে আপনার বটের ইনবক্সে পৌঁছে যাবে। নিচের বাটনে টিপ দিলেই বটের ইনবক্স খুলবে, ওখানে প্রোডাক্টটা দেখতে পারবেন।",
+          orderExplainHtml(order));
+        setTimeout(refreshSellStockFresh,1500); setTimeout(refreshSellStockFresh,4000); setTimeout(function(){ reloadAll(); },8000);
+      }).catch(function(e){
+        var undo=(_plStock!==null?adjustPlanStock(C.sellproducts,p.id,_plIdx,_pl.label,qty):Promise.resolve())
+          .then(function(){ return manual?adjustManualStock(p.id,qty):null; });
+        return undo.then(function(){ return changeBalance(S.me.id,total,true,"refund","buy-failed"); })
+          .then(function(nb2){ S.me.balance=nb2;
+            showBuyError("অর্ডারটা পাঠানো যায়নি, টাকা ব্যালেন্সে ফেরত দেওয়া হয়েছে। আবার চেষ্টা করুন।"); });
+      });
+    }).catch(function(e){
+      return changeBalance(S.me.id,total,true,"refund","out-of-stock").then(function(nb2){ S.me.balance=nb2;
+        showBuyError("স্টক শেষ হয়ে গেছে ভাই, টাকা ব্যালেন্সে ফেরত দেওয়া হয়েছে।"); });
+    });
+  }).catch(function(e){
+    if(e&&/ব্যালেন্স কম/.test(e.message||"")) updateBuyMsg();
+    else showBuyError("কেনা যায়নি: "+(e&&e.message?e.message:"আবার চেষ্টা করুন।"));
+  });
+}
+function doBuy(id){
+  var p=buyProductObj();
+  if(!p){ showBuyError("প্রোডাক্টটা পাওয়া যাচ্ছে না, পেজটা রিফ্রেশ করে আবার চেষ্টা করুন।"); return; }
+  if(!S.me){ showBuyError("আপনার অ্যাকাউন্ট লোড হয়নি, পেজটা রিফ্রেশ করে আবার চেষ্টা করুন।"); return; }
+  if(S.me.banned){ showBuyError("আপনার অ্যাকাউন্ট বন্ধ করা আছে, সাপোর্টে যোগাযোগ করুন।"); return; }
+  if(S.buyKind==="sell"){ doSellBuy(p); return; }
+  var price=buyPrice(p);
+  if(S.buyKind==="sell"&&S.buyOpt==="file"&&Number(p.stockCount||0)<=0){ updateBuyMsg(); toast("স্টক নাই ভাই"); return; }
+  if(!price){ updateBuyMsg(); return; }
+  if((S.me.balance||0)<price){ updateBuyMsg(); toast("ব্যালেন্স কম আছে ভাই, আরো "+taka(price-(S.me.balance||0))+" ডিপোজিট করুন"); return; }
+  var buyerInfo=[], buyerDocs=[], buyerDetails=[];
+  var _bd2=collectBuyerDetails(p);
+  if(_bd2.missing){ blockMissingBuyerDetail(_bd2.missing); return; }
+  if(prodBuyerFields(p).length){ buyerDetails=_bd2.details; buyerInfo=_bd2.details; }
+  else if(S.buyOpt==="host"&&S.buyKind!=="sell"){
+    var fields=hostedFieldsFor(p), missing=null;
+    fields.forEach(function(f){
+      var el=document.querySelector('.host-field[data-k="'+f.key+'"]');
+      var val=el?el.value.trim():"";
+      if(val) buyerInfo.push({label:f.label,value:val});
+      else if(!missing) missing=f;
+    });
+    if(missing){ showBuyError(missing.label+" না দিলে রিকোয়েস্ট পাঠানো যাবে না ভাই। "+missing.label+" বসিয়ে আবার রিকোয়েস্ট পাঠান বাটনে ট্যাপ করুন।");
+      var mf=document.querySelector('.host-field[data-k="'+missing.key+'"]'); if(mf) mf.focus(); return; }
+  }
+  var _pl2=selPlan(p), _pl2Idx=selPlanIdx(p), _pl2Stock=planStockOf(_pl2);
+  if(_pl2Stock!==null&&_pl2Stock<=0){ updateBuyMsg(); toast("এই প্ল্যানে স্টক নাই ভাই — অন্য প্ল্যান বাছুন"); return; }
+  if(!confirm(p.title+(_pl2?"\nপ্ল্যান: "+_pl2.label:"")+"\n"+(S.buyOpt==="host"?"হোস্টসহ লাইভ":(S.buyKind==="sell"?"সঙ্গে সঙ্গে ডেলিভারি":"কোডিং ফাইল"))+" — "+taka(price)+"\nব্যালেন্স থেকে কেটে নেওয়া হবে। কিনবেন?")) return;
+  toast("⏳ কেনা হচ্ছে...");
+  changeBalance(S.me.id,-price,false,"purchase",p.title).then(function(nb){
+    S.me.balance=nb;
+    var reserveStep=_pl2Stock!==null?adjustPlanStock(C.products,p.id,_pl2Idx,_pl2.label,-1):Promise.resolve(0);
+    return reserveStep.then(function(){
+    var claimStep=(S.buyKind==="sell"&&S.buyOpt==="file")?claimSellPiece(p.id):Promise.resolve(undefined);
+    return claimStep.then(function(piece){
+    if(S.buyKind==="sell"&&S.buyOpt==="file"&&piece==null){
+      return changeBalance(S.me.id,price,true,"refund","out-of-stock").then(function(nb2){ S.me.balance=nb2;
+        showBuyError("স্টক শেষ হয়ে গেছে ভাই, তাই টাকা ব্যালেন্সে ফেরত দেওয়া হয়েছে।"); });
+    }
+    var order={ uid:S.me.id, userName:S.me.name||"", tgId:S.me.tgId||"", productId:p.id, title:p.title,
+      option:(S.buyKind==="sell"&&S.buyOpt==="file")?"instant":S.buyOpt, kind:S.buyKind, price:price, planLabel:_pl2?_pl2.label:"", planPrice:_pl2?_pl2.price:0, planIdx:_pl2Idx, planStockUsed:_pl2Stock!==null, status:S.buyOpt==="host"?"pending-live":"delivered",
+      buyerInfo:buyerInfo, buyerDetails:buyerDetails, buyerDocs:buyerDocs, groupNotified:false,
+      deliveryText:(piece==null?"":String(piece)),
+      liveLink:"", userLink:"", adminLink:"", deliveryMsg:"", balanceAfter:nb, ptype:S.buyKind==="sell"?"other":productType(p), createdAt:new Date().toISOString() };
+    var oid=uid2("ord");
+    return fsPut(C.orders,oid,order).then(function(){
+      order.id=oid; S.myOrders=[order].concat(S.myOrders||[]);
+      S.page="history"; render();
+      showInboxSuccess(p.title+(_pl2?" • "+_pl2.label:""),
+        S.buyOpt==="host"?"রিকোয়েস্ট পৌঁছেছে — লাইভ/হোস্ট করে লিংক ও মেসেজ আপনার বটের ইনবক্সেই জানিয়ে দেওয়া হবে।"
+                         :"কোডিং ফাইলটা আপনার বটের ইনবক্সে পাঠানো হয়েছে/হচ্ছে। নিচের বাটনে টিপ দিলেই বটের ইনবক্স খুলবে, ওখানে ফাইলটা দেখতে পারবেন। হিস্ট্রি থেকেও ডাউনলোড করা যাবে।",
+        orderExplainHtml(order));
+    }).catch(function(e){
+      var undo2=_pl2Stock!==null?adjustPlanStock(C.products,p.id,_pl2Idx,_pl2.label,1):Promise.resolve();
+      return undo2.then(function(){ return changeBalance(S.me.id,price,true,"refund","order-failed"); })
+        .then(function(nb){ S.me.balance=nb;
+        showBuyError("রিকোয়েস্টটা পাঠানো যায়নি, তাই টাকা ব্যালেন্সে ফেরত দেওয়া হয়েছে। ইন্টারনেট ঠিক করে আবার চেষ্টা করুন।"); });
+    });
+    });
+    }).catch(function(e){
+      return changeBalance(S.me.id,price,true,"refund","out-of-stock").then(function(nb){ S.me.balance=nb;
+        showBuyError("স্টক শেষ হয়ে গেছে ভাই, তাই টাকা ব্যালেন্সে ফেরত দেওয়া হয়েছে।"); });
+    });
+  }).catch(function(e){
+    if(e&&/ব্যালেন্স কম/.test(e.message||"")){ updateBuyMsg(); }
+    else showBuyError("কেনা যায়নি: "+(e&&e.message?e.message:"ইন্টারনেট সমস্যা হতে পারে, আবার চেষ্টা করুন।"));
+  });
+}
+var MAX_FILE_BYTES=10*1024*1024; /* ১০MB পর্যন্ত ফাইল আপলোড */
+function uploadFileChunked(id,file,onProgress){
+  return readFileB64(file).then(function(b64){
+    var CH=200000, chunks=[];
+    for(var i=0;i<b64.length;i+=CH) chunks.push(b64.slice(i,i+CH));
+    if(!chunks.length) chunks=[""];
+    function putRetry(cid,obj,tries){
+      return fsPut(C.files,cid,obj).catch(function(e){
+        if(tries>1) return new Promise(function(r){setTimeout(r,800);}).then(function(){return putRetry(cid,obj,tries-1);});
+        throw new Error("ফাইল আপলোড হয়নি ভাই — ইন্টারনেট চেক করে আবার সেভ করুন ("+errText(e)+")");
+      });
+    }
+    var step=Promise.resolve();
+    chunks.forEach(function(part,i){
+      step=step.then(function(){
+        if(onProgress) onProgress(i+1,chunks.length);
+        return putRetry(id+"__c"+i,{part:part},3);
+      });
+    });
+    return step.then(function(){
+      return putRetry(id,{fileName:file.name,mime:file.type||"application/octet-stream",
+        size:file.size,chunks:chunks.length,chunked:true},3);
+    }).then(function(){
+      /* যাচাই: শেষ টুকরোটা সার্ভারে পৌঁছেছে কিনা */
+      return fsGet(C.files,id+"__c"+(chunks.length-1)).then(function(last){
+        if(!last||last.part!==chunks[chunks.length-1]) throw new Error("ভিডিওটা পুরোপুরি পৌঁছায়নি ভাই — আবার সেভ করুন");
+      });
+    });
+  });
+}
+function downloadFile(productId){
+  toast("⏳ ফাইল তৈরি হচ্ছে...");
+  fsGet(C.files,productId).then(function(f){
+    if(!f) throw new Error("nofile");
+    if(f.data) return f;
+    if(f.chunked&&f.chunks){
+      var reqs=[];
+      for(var i=0;i<f.chunks;i++) reqs.push(fsGet(C.files,productId+"__c"+i));
+      return Promise.all(reqs).then(function(parts){
+        if(parts.some(function(x){return !x||!x.part;})) throw new Error("nofile");
+        f.data=parts.map(function(x){return x.part;}).join("");
+        return f;
+      });
+    }
+    throw new Error("nofile");
+  }).then(function(f){
+    var bin=atob(f.data),arr=new Uint8Array(bin.length);
+    for(var i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i);
+    var blob=new Blob([arr],{type:f.mime||"application/octet-stream"});
+    var a=document.createElement("a"); a.href=URL.createObjectURL(blob);
+    a.download=f.fileName||"file"; document.body.appendChild(a); a.click(); a.remove();
+    toast("✅ ডাউনলোড শুরু হয়েছে");
+  }).catch(function(){ toast("ফাইল পাওয়া যায়নি, সাপোর্টে জানান"); });
+}
+var DEP_WAIT_TEXT="⏳ আপনার ডিপোজিট পেন্ডিং আছে — অপেক্ষা করুন, যাচাই হলেই ব্যালেন্সে যোগ হবে।";
+function minDeposit(){ var v=S.settings.minDeposit; if(v==null||v==="") return 50; v=Number(v); return isNaN(v)?50:Math.max(0,v); }
+function adminTgHtml(){
+  var link=String(S.settings.supportLink||"").trim();
+  var text=S.settings.supportText||DEFAULT_SETTINGS.supportText;
+  if(!link) return '<div class="rm">'+esc(text)+'</div><div class="rm">অ্যাডমিন ⚙️ অ্যাপ সেটিংস থেকে টেলিগ্রাম সাপোর্ট লিংক বসাতে পারবেন।</div>';
+  var href=normTgLink(link);
+  var m=href.match(/t\.me\/([A-Za-z0-9_]+)/i), id=m?("@"+m[1]):link;
+  return '<div class="rm">সমস্যা হলে অ্যাডমিনের সঙ্গে টেলিগ্রামে যোগাযোগ করুন। আপনার ডিপোজিটের TrxID টা জানাবেন।</div>'+
+    '<div class="rid">✈️ অ্যাডমিন টেলিগ্রাম আইডি: '+esc(id)+'</div>'+
+    '<a href="'+esc(href)+'" target="_blank"><button class="copybtn">✈️ টেলিগ্রামে অ্যাডমিনকে মেসেজ করুন</button></a>';
+}
+function rejectedDepHtml(d,compact){
+  if(!d||d.status!=="rejected") return "";
+  var box='<div class="rejbox"><div class="rt">❌ ডিপোজিট রিজেক্ট হয়েছে</div>'+
+    '<div class="rm">আপনার '+taka(d.amount)+' ডিপোজিটটা রিজেক্ট/বাতিল হয়েছে, ব্যালেন্সে যোগ হয়নি।'+
+    (d.autoRejected?" সময়ের মধ্যে যাচাই মেলেনি বলে অটো বাতিল হয়েছে।":"")+'</div>'+adminTgHtml()+'</div>';
+  if(compact) return '<details class="rejmini"><summary>❌ রিজেক্টের নোটিশ ▼ দেখুন</summary>'+box+'</details>';
+  return box;
+}
+function latestRejectedHtml(){
+  /* রিজেক্ট নোটিশ কার্ড শুধু তখনই, যখন সর্বশেষ ডিপোজিটটাই রিজেক্ট হয়েছে।
+     আবার ডিপোজিট শুরু/জমা দিলেই কার্ডটা ডিপোজিট পেজ থেকে আউট হয়ে যাবে,
+     রিজেক্টের রেকর্ড শুধু পুরাতন হিস্ট্রিতে জমা থাকবে। */
+  if(S.depFormStarted) return "";
+  var deps=visibleDeps();
+  var r=deps.filter(function(d){return d.status==="rejected";})[0];
+  if(!r) return "";
+  var newer=deps.filter(function(d){return String(d.createdAt)>String(r.createdAt);});
+  if(newer.length) return "";
+  return rejectedDepHtml(r);
+}
+function hideRejectedCard(){
+  if(S.depFormStarted) return;
+  S.depFormStarted=true;
+  var el=document.querySelector(".rejbox");
+  if(el&&S.page==="deposit") el.style.display="none";
+}
+function isPendingDep(d){ return d&&d.status==="pending"; }
+function isPendingOrder(o){ return o&&(o.status==="pending-live"||o.status==="pending-delivery"); }
+function reqTypeLabel(o){
+  if(o.option==="host") return "🚀 হোস্টসহ লাইভ রিকোয়েস্ট";
+  if(o.kind==="sell"&&o.option==="manual") return "🤝 ম্যানুয়াল ডেলিভারি রিকোয়েস্ট (হাতে দিতে হবে)";
+  if(o.kind==="sell"&&o.status==="pending-delivery") return "⚡ অটো ডেলিভারি তৈরি হচ্ছে";
+  if(o.kind==="sell") return "💎 সেল প্রোডাক্ট";
+  return "💻 কোডিং ফাইল";
+}
+function pageDeposit(){
+  var h=topbar()+'<h2 class="sec">💰 ডিপোজিট করুন</h2>'+depositVideoHtml();
+  if(S.settings.depositOn===false){
+    return h+'<div class="panel"><div style="font-size:17px;font-weight:700">😔 ডিপোজিট এখন বন্ধ আছে ভাই</div>'+
+      '<div class="small" style="margin-top:6px">এখন ডিপোজিট নেওয়া হচ্ছে না। কিছুক্ষণ পরে আবার চেষ্টা করুন, অথবা সাপোর্ট আইডিতে মেসেজ করুন। আপনার ব্যালেন্সে আগের টাকা থাকলে সেটা দিয়ে কেনাকাটা করতে পারবেন।</div></div>'+
+      latestRejectedHtml();
+  }
+  var visible=S.payments.filter(function(m){return payState(m)!=="hidden"&&(m.number||payState(m)==="tempoff");});
+  var methods=visible.filter(function(m){return payState(m)==="on"&&m.number;});
+  var _min=minDeposit();
+  h+='<div class="panel"><div class="small">আগে টাকা পাঠান, তারপর স্ক্রিনশট ও TrxID জমা দিন। যাচাই হলেই ব্যালেন্সে যোগ হয়ে যাবে।</div><div class="notice" style="margin:10px 0 0">'+DEP_WAIT_TEXT+'</div>'+
+     (_min>0?'<div class="small" style="margin-top:7px">সর্বনিম্ন ডিপোজিট: <b>'+taka(_min)+'</b></div>':"")+"</div>";
+  if(!visible.length) return h+'<div class="empty">এখন কোনো পেমেন্ট মাধ্যম চালু নেই।<br>সাপোর্টে যোগাযোগ করুন।</div>'+latestRejectedHtml();
+  if(!S.depMethod||!methods.some(function(m){return m.id===S.depMethod;}))
+    S.depMethod=methods.length?methods[0].id:"";
+  h+=visible.map(function(m){
+    var off=payState(m)==="tempoff";
+    return '<div class="paymethod '+(S.depMethod===m.id?"on":"")+(off?" tempoff":"")+'" data-act="paymethod" data-v="'+m.id+'">'+
+      '<div class="paylogo">'+(m.logo?'<img src="'+m.logo+'">':esc((m.name||"?").slice(0,1)))+"</div>"+
+      '<div><div style="font-weight:700;font-size:16px">'+esc(m.name)+
+      (off?' <span class="badge b-rej">🟡 সাময়িক বন্ধ</span>':"")+'</div>'+
+      '<div class="small">'+(off?"এখন এই মাধ্যমে ডিপোজিট বন্ধ":esc(m.number))+"</div></div></div>";
+  }).join("");
+  if(S.depClosedId){
+    var cm=visible.filter(function(m){return m.id===S.depClosedId;})[0];
+    if(cm&&payState(cm)==="tempoff")
+      h+='<div class="notice" style="border-color:rgba(245,158,11,.8)">'+esc(payClosedText(cm))+"</div>";
+  }
+  if(!methods.length)
+    return h+'<div class="empty">এখন সব মাধ্যমে ডিপোজিট বন্ধ আছে ভাই।<br>কিছুক্ষণ পরে আবার চেষ্টা করুন।</div>'+latestRejectedHtml();
+  var cur=methods.filter(function(m){return m.id===S.depMethod;})[0];
+  h+='<div class="panel" id="dep-form"><div class="small">'+esc(cur.name)+' নম্বর (এক ক্লিকে কপি করুন):</div>'+
+     '<div class="numrow"><div class="num">'+esc(cur.number)+'</div><button class="copybtn" data-act="copy" data-v="'+esc(cur.number)+'">📋 কপি</button></div>';
+  if(S.depPrefill) h+='<div class="notice">💰 কেনার জন্য আরো <b>'+taka(S.depPrefill)+'</b> ডিপোজিট করুন। টাকার পরিমাণটা নিচে বসিয়ে দিয়েছি।</div>';
+  h+='<label class="fl">কত টাকা পাঠিয়েছেন? (৳)</label><input id="dep-amount" type="text" inputmode="decimal" placeholder="যেমন: 500" value="'+esc(S.depAmount||S.depPrefill||"")+'">';
+  h+='<label class="fl">ট্রানজেকশন আইডি (TrxID) *</label><input id="dep-txn" placeholder="যেমন: DLF2VAH8DI" autocapitalize="characters" value="'+esc(S.depTxn||"")+'">';
+  h+='<label class="fl">পেমেন্টের স্ক্রিনশট *</label><input id="dep-shot" type="file" accept="image/*">';
+  if(S.depShot) h+='<img class="shot" src="'+S.depShot+'">';
+  h+='<div class="notice">'+DEP_WAIT_TEXT+'</div>';
+  h+='<button class="btn btn-main" data-act="depsubmit">✅ জমা দিন</button>';
+  h+=latestRejectedHtml();
+  h+='</div>';
+  return h;
+}
+/* ডিপোজিট ফর্মের লেখা ধরে রাখা: স্ক্রিনশট বাছলে/সাউন্ড বাটনে render() হলে
+   টাকার পরিমাণ ও TrxID যেন মুছে না যায় (আগে মুছে যেত, তাই জমা দিলে
+   "টাকার পরিমাণ দিন" আসত যদিও পরিমাণ দেওয়া ছিল) */
+function captureDepForm(){
+  var a=document.getElementById("dep-amount"),t=document.getElementById("dep-txn");
+  if(a) S.depAmount=a.value;
+  if(t) S.depTxn=t.value;
+}
+function parseDepAmount(raw){
+  var s=String(raw==null?"":raw).replace(/[০-৯]/g,function(c){return "০১২৩৪৫৬৭৮৯".indexOf(c);})
+    .replace(/[,\s৳]/g,"");
+  return parseFloat(s);
+}
+function submitDeposit(){
+  if(S.settings.depositOn===false){ toast("😔 ডিপোজিট এখন বন্ধ আছে ভাই"); return; }
+  var _sm=S.payments.filter(function(m){return m.id===S.depMethod;})[0];
+  if(!_sm||payState(_sm)!=="on"){ toast("এই মাধ্যমে এখন ডিপোজিট বন্ধ আছে ভাই"); return; }
+  captureDepForm();
+  var amount=parseDepAmount(S.depAmount);
+  var txn=String(S.depTxn||"").trim();
+  var min=minDeposit();
+  if(!amount||isNaN(amount)||amount<=0){ toast("টাকার পরিমাণ দিন — কত টাকা পাঠিয়েছেন লিখুন"); return; }
+  if(min>0&&amount<min){ toast("সর্বনিম্ন "+taka(min)+" ডিপোজিট করতে হবে"); return; }
+  if(txn.length<6){ toast("সঠিক TrxID দিন"); return; }
+  if(!S.depShot){ toast("পেমেন্টের স্ক্রিনশট অবশ্যই দিতে হবে"); return; }
+  toast("⏳ জমা দেওয়া হচ্ছে...");
+  Promise.all([fsQuery(C.deposits,"txn",txn),fsQuery(C.deposits,"txn",txn.toUpperCase()),fsQuery(C.deposits,"txn",txn.toLowerCase())]).then(function(rr){
+    var all=[].concat(rr[0],rr[1],rr[2]);
+    var dup=all.some(function(d){ return String(d.txn||"").toUpperCase()===txn.toUpperCase()&&d.status!=="rejected"; });
+    if(dup){ toast("এই TrxID আগেই জমা দেওয়া হয়েছে"); return; }
+    var dep={ uid:S.me.id, userName:S.me.name||"", method:S.depMethod, amount:amount, txn:txn,
+      screenshot:S.depShot, status:"pending", auto:false, suspicious:false,
+      createdAt:new Date().toISOString() };
+    var did=uid2("dep");
+    return fsPut(C.deposits,did,dep).then(function(){
+      dep.id=did; S.myDeposits=[dep].concat(S.myDeposits||[]); S.depShot=""; S.depAmount=""; S.depTxn=""; S.depPrefill=""; S.depFormStarted=false;
+      S.depJustSubmitted=true; toast("✅ জমা হয়ে গেছে! "+DEP_WAIT_TEXT);
+      S.page="history"; render();
+    });
+  }).catch(function(e){ toast("জমা দেওয়া যায়নি: "+e.message); });
+}
+function loadMine(){
+  if(!S.me) return Promise.resolve();
+  var _gid=null;try{_gid=localStorage.getItem('devstore_gid');}catch(e){}
+  var ids=[S.me.id]; if(_gid&&_gid!==S.me.id) ids.push(_gid);
+  var jobs=[]; ids.forEach(function(id){ jobs.push(fsQuery(C.deposits,"uid",id)); jobs.push(fsQuery(C.orders,"uid",id)); });
+  jobs.push(fsGet(C.apiapps,S.me.id).catch(function(){return null;}));
+  return Promise.all(jobs).then(function(r){
+    var deps=[],ords=[];
+    S.apiApp=r[r.length-1]||null;
+    r.slice(0,r.length-1).forEach(function(rows,i){ (i%2?ords:deps).push.apply(i%2?ords:deps,rows); });
+    S.myDeposits=deps.sort(function(a,b){return String(b.createdAt).localeCompare(String(a.createdAt));});
+    S.myOrders=ords.sort(function(a,b){return String(b.createdAt).localeCompare(String(a.createdAt));});
+    saveCache();
+  });
+}
+/* হিস্ট্রি পেজে বসে থাকলেই পেন্ডিং ডিপোজিট/অর্ডারের রেজাল্ট নিজে নিজে
+   আপডেট হবে — অন্য পেজ ঘুরে আসতে হবে না। শুধু পেন্ডিং থাকলেই, পেজ
+   খোলা থাকলেই, ৫ সেকেন্ড পরপর শুধু status-এর ছোট তথ্য পড়ে (স্ক্রিনশট/
+   বড় ফাইল পড়ে না), তাই ফ্রি লিমিটে চাপ পড়ে না। রেজাল্ট বদলালেই
+   পেজটা নিজে নিজে নতুন করে সাজে, ব্যালেন্সও আপডেট হয়। */
+var _histPollBusy=false;
+function pollPendingHistory(){
+  if(_histPollBusy||document.hidden) return;
+  var ae=document.activeElement;
+  if(ae&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName||"")) return;
+  var deps,ords;
+  if(IS_ADMIN){
+    if(["menu","deposits","orders"].indexOf(S.adminPage)<0) return;
+    if(S.openOrderId) return;
+    deps=(S.deposits||[]).filter(isPendingDep).slice(0,20);
+    ords=(S.orders||[]).filter(isPendingOrder).slice(0,20);
+  }else{
+    if(["history","home","profile"].indexOf(S.page)<0) return;
+    deps=(S.myDeposits||[]).filter(isPendingDep).slice(0,10);
+    ords=(S.myOrders||[]).filter(isPendingOrder).slice(0,10);
+  }
+  if(!deps.length&&!ords.length) return;
+  _histPollBusy=true;
+  var jobs=[];
+  deps.forEach(function(d){
+    jobs.push(fsGetFields(C.deposits,d.id,["status","auto","autoRejected","suspicious","decidedAt"])
+      .then(function(f){ return {kind:"dep",item:d,fresh:f}; })
+      .catch(function(){ return null; }));
+  });
+  ords.forEach(function(o){
+    jobs.push(fsGetFields(C.orders,o.id,["status","deliveredAt","deliveryMsg"])
+      .then(function(f){ return {kind:"ord",item:o,fresh:f}; })
+      .catch(function(){ return null; }));
+  });
+  Promise.all(jobs).then(function(rows){
+    var changed=[],depApproved=false;
+    rows.forEach(function(r){
+      if(!r||!r.fresh||!r.fresh.status) return;
+      var keys=["status","auto","autoRejected","suspicious","decidedAt","deliveredAt","deliveryMsg"];
+      var statusChanged=r.fresh.status!==r.item.status;
+      var flagChanged=keys.some(function(k){
+        return k!=="status"&&r.fresh[k]!==undefined&&r.fresh[k]!==r.item[k]; });
+      if(!statusChanged&&!flagChanged) return;
+      keys.forEach(function(k){ if(r.fresh[k]!==undefined) r.item[k]=r.fresh[k]; });
+      r.silent=!statusChanged;
+      changed.push(r);
+      if(r.kind==="dep"){
+        S.depJustSubmitted=false;
+        if(r.fresh.status==="approved") depApproved=true;
+      }
+    });
+    if(!changed.length) return null;
+    saveCache();
+    var finish=function(){
+      var y=window.scrollY||0;
+      render(); window.scrollTo(0,y);
+      var msgs=changed.filter(function(r){return !r.silent;}).map(function(r){
+        if(r.kind==="dep") return r.item.status==="approved"
+          ? "✅ ডিপোজিট অ্যাপ্রুভ হয়েছে — ব্যালেন্সে যোগ হয়েছে"
+          : "❌ ডিপোজিট রিজেক্ট হয়েছে";
+        return r.item.status==="rejected"
+          ? "❌ অর্ডার বাতিল হয়েছে"
+          : "✅ অর্ডার কনফার্ম হয়েছে — বটের ইনবক্সে চেক করুন";
+      });
+      if(msgs.length) toast(msgs[0]);
+    };
+    if(depApproved&&!IS_ADMIN) return refreshMe().then(finish).catch(finish);
+    finish();
+    return null;
+  }).catch(function(){}).then(function(){ _histPollBusy=false; });
+}
+function hiddenHistIds(){ return (S.me&&S.me.hiddenHistory)||[]; }
+function visibleDeps(){ var hd=hiddenHistIds(); return (S.myDeposits||[]).filter(function(d){return hd.indexOf(d.id)<0;}); }
+function visibleOrders(){ var hd=hiddenHistIds(); return (S.myOrders||[]).filter(function(o){return hd.indexOf(o.id)<0;}); }
+function saveHiddenHist(ids){
+  var old=hiddenHistIds().slice();
+  S.me.hiddenHistory=ids;
+  return fsPut(C.users,S.me.id,{hiddenHistory:ids},["hiddenHistory"])
+    .catch(function(e){ S.me.hiddenHistory=old; throw e; });
+}
+function myStats(visibleOnly){
+  var deps=visibleOnly?visibleDeps():(S.myDeposits||[]), ords=visibleOnly?visibleOrders():(S.myOrders||[]);
+  var approved=deps.filter(function(d){return d.status==="approved";});
+  return {
+    depApprovedCount:approved.length,
+    depApprovedTotal:approved.reduce(function(x,d){return x+Number(d.amount||0);},0),
+    depPendingCount:deps.filter(function(d){return d.status!=="approved"&&d.status!=="rejected";}).length,
+    depRejectedCount:deps.filter(function(d){return d.status==="rejected";}).length,
+    orderCount:ords.length,
+    orderTotal:ords.reduce(function(x,o){return x+Number(o.price||0);},0)
+  };
+}
+function linkBoxHtml(icon,label,desc,url,emptyNote){
+  var h='<div class="linkbox"><div class="lt">'+icon+" "+label+'</div><div class="ld">'+desc+"</div>";
+  if(url) h+='<div class="lu">'+esc(url)+'</div><div class="rowbtns">'+
+    '<a href="'+esc(url)+'" target="_blank"><button class="copybtn">🚀 খুলুন</button></a>'+
+    '<button class="copybtn" data-act="copy" data-v="'+esc(url)+'">📋 কপি করুন</button></div>';
+  else h+='<div class="ss">'+emptyNote+"</div>";
+  return h+"</div>";
+}
+var BOT_INBOX_URL="https://t.me/MarketNovaOfficialBot";
+function openBotInbox(){
+  var tg=window.Telegram&&window.Telegram.WebApp;
+  if(tg&&tg.openTelegramLink){ tg.openTelegramLink(BOT_INBOX_URL); }
+  else if(tg&&tg.openLink){ tg.openLink(BOT_INBOX_URL); }
+  else{ var w=window.open(BOT_INBOX_URL,"_blank"); if(!w) window.location.href=BOT_INBOX_URL; }
+}
+function orderExplainHtml(o){ return ""; }
+function showInboxSuccess(title,sub,explain){
+  /* অর্ডার হলেই সাথে সাথে হিস্ট্রি পেজে — পেন্ডিং রিকোয়েস্ট ওখানেই দেখা যাবে */
+  S.page="history"; S.showOldHist=false; render();
+  var ps=document.getElementById("pending-sec"); if(ps) ps.scrollIntoView({block:"start"});
+  /* অর্ডারের সময়: একদম ছোট কার্ড, অল্প লেখা, কোনো লিংক না, ৫ সেকেন্ডে নিজে চলে যাবে */
+  document.getElementById("modal").innerHTML='<div class="modalbg" data-act="closemodalbg">'+
+    '<div class="modal" id="order-loading-card" style="max-width:250px;text-align:center;padding:18px 14px">'+
+    '<div style="font-size:19px;font-weight:800">Loading....</div>'+
+    '<div style="font-size:14px;margin-top:6px">অপেক্ষা করুন</div>'+
+    '<div style="font-size:14px;margin-top:2px">বটের ইনবক্সে চলে যাবে</div>'+
+    '</div></div>';
+  setTimeout(function(){ if(document.getElementById("order-loading-card")){ closeModal(); var p2=document.getElementById("pending-sec"); if(p2) p2.scrollIntoView({block:"start"}); } },5000);
+}
+function latestConfirmedOrderId(list){
+  var conf=(list||[]).filter(function(o){return o.status==="done"||o.status==="delivered";})
+    .sort(function(a,b){return String(b.deliveredAt||b.createdAt||"").localeCompare(String(a.deliveredAt||a.createdAt||""));});
+  return conf.length?conf[0].id:null;
+}
+function orderHistHtml(o,showDel,compact){
+  var extra="";
+  if(isPendingOrder(o)){
+    extra='<div class="pendline">Loading.... অপেক্ষা করুন • বটের ইনবক্সে চলে যাবে</div>';
+  } else if(o.status==="rejected"){
+    extra='<div class="dm">❌ বাতিল'+(o.deliveryMsg?" — "+esc(o.deliveryMsg):"")+'<br>💰 '+taka(o.price)+' ফিরত দেওয়া হয়েছে।</div>';
+  } else {
+    /* কনফার্ম হলে ছোট কার্ডে শুধু এইটুকুই — বটের লিংক/ফাইলের লিংক না */
+    extra='<div class="pendline" style="color:#6ee7b7">✅ কনফার্ম • 📩 বটের ইনবক্সে চেক করুন</div>';
+  }
+  var _bdh=isPendingOrder(o)?[]:orderBuyerDetails(o);
+  if(_bdh.length) extra+='<div class="dm">📝 আপনার দেওয়া ডিটেইলস: '+_bdh.map(function(x,i){return bnSerial(i)+" "+esc(x.label)+": "+esc(x.value);}).join(" • ")+'</div>';
+  return '<div class="hist'+(compact?" oldcard":"")+(!compact?" pendcard":"")+'"><div class="ic">'+(o.option==="host"?"🚀":o.kind==="sell"?"💎":"💻")+'</div><div><div class="tt">'+esc(o.title)+statusBadge(o.status)+
+    '</div><div class="ss">'+(o.planLabel?"🏷️ "+esc(o.planLabel)+" • ":"")+(o.option==="host"?"হোস্টসহ লাইভ":o.kind==="sell"?("সেল প্রোডাক্ট"+(o.qty?" • "+o.qty+" পিস":"")):"কোডিং ফাইল")+" • "+fmtDate(o.createdAt)+"</div>"+extra+
+    "</div>"+
+    '<div class="amt2" style="color:#fca5a5">-'+taka(o.price)+"</div></div>";
+}
+function depHistHtml(d,compact){
+  return '<div class="hist'+(compact?" oldcard":"")+'"><div class="ic">💰</div><div><div class="tt">ডিপোজিট — '+esc(methodName(d.method))+statusBadge(d.status)+
+    '</div><div class="ss">TrxID: '+esc(d.txn)+" • "+fmtDate(d.createdAt)+(d.auto?" • অটো অ্যাপ্রুভ":"")+(d.autoRejected?" • সময় শেষে অটো বাতিল":"")+'</div>'+
+    rejectedDepHtml(d,compact)+
+    (isPendingDep(d)?'<div class="ss">'+DEP_WAIT_TEXT+'</div>'
+                    :'<button class="delbtn" data-act="histdel" data-v="'+d.id+'">🗑 মুছুন</button>')+'</div>'+
+    '<div class="amt2" style="color:#6ee7b7">+'+taka(d.amount)+"</div></div>";
+}
+function crc32(bytes){
+  var table=crc32._t;
+  if(!table){ table=[]; for(var n=0;n<256;n++){ var c=n; for(var k=0;k<8;k++) c=c&1?0xEDB88320^(c>>>1):c>>>1; table[n]=c>>>0; } crc32._t=table; }
+  var crc=0xFFFFFFFF;
+  for(var i=0;i<bytes.length;i++) crc=table[(crc^bytes[i])&0xFF]^(crc>>>8);
+  return (crc^0xFFFFFFFF)>>>0;
+}
+function makeXlsxBlob(rows){
+  function escXml(x){ return String(x==null?"":x).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+  function colL(i){ var s=""; i++; while(i){ var m=(i-1)%26; s=String.fromCharCode(65+m)+s; i=Math.floor((i-1)/26); } return s; }
+  var sheetRows=rows.map(function(r,ri){
+    return '<row r="'+(ri+1)+'">'+r.map(function(c,ci){
+      return '<c r="'+colL(ci)+(ri+1)+'" t="inlineStr"><is><t>'+escXml(c)+'</t></is></c>';
+    }).join("")+"</row>";
+  }).join("");
+  var files={
+    "[Content_Types].xml":'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+    "_rels/.rels":'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+    "xl/workbook.xml":'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Accounts" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    "xl/_rels/workbook.xml.rels":'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+    "xl/worksheets/sheet1.xml":'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'+sheetRows+"</sheetData></worksheet>"
+  };
+  var enc=new TextEncoder(), chunks=[], central=[], offset=0;
+  Object.keys(files).forEach(function(name){
+    var data=enc.encode(files[name]), nameB=enc.encode(name), crc=crc32(data);
+    var lh=new DataView(new ArrayBuffer(30));
+    lh.setUint32(0,0x04034b50,true); lh.setUint16(4,20,true); lh.setUint32(14,crc,true);
+    lh.setUint32(18,data.length,true); lh.setUint32(22,data.length,true); lh.setUint16(26,nameB.length,true);
+    chunks.push(new Uint8Array(lh.buffer),nameB,data);
+    var ch=new DataView(new ArrayBuffer(46));
+    ch.setUint32(0,0x02014b50,true); ch.setUint16(4,20,true); ch.setUint16(6,20,true);
+    ch.setUint32(16,crc,true); ch.setUint32(20,data.length,true); ch.setUint32(24,data.length,true);
+    ch.setUint16(28,nameB.length,true); ch.setUint32(42,offset,true);
+    central.push(new Uint8Array(ch.buffer),nameB);
+    offset+=30+nameB.length+data.length;
+  });
+  var centralSize=central.reduce(function(a,c){return a+c.length;},0);
+  var eo=new DataView(new ArrayBuffer(22));
+  eo.setUint32(0,0x06054b50,true); eo.setUint16(8,Object.keys(files).length,true);
+  eo.setUint16(10,Object.keys(files).length,true); eo.setUint32(12,centralSize,true); eo.setUint32(16,offset,true);
+  return new Blob(chunks.concat(central,[new Uint8Array(eo.buffer)]),
+    {type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+}
+function downloadSellXlsx(orderId){
+  var o=(S.myOrders||[]).filter(function(x){return x.id===orderId;})[0];
+  if(!o||!o.deliveryText){ toast("ডেলিভারি বটের ইনবক্সে আছে ভাই, আবার পাঠান বাটনে ট্যাপ করুন"); return; }
+  var rows=o.deliveryText.split("\n").map(function(ln){ return ln.split("\t"); });
+  var a=document.createElement("a");
+  a.href=URL.createObjectURL(makeXlsxBlob(rows));
+  a.download="order-accounts.xlsx"; document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },2000);
+  toast("📊 শিট ফাইল তৈরি হচ্ছে");
+}
+function pageHistory(){
+  var st=myStats(true);
+  var h=topbar()+'<h2 class="sec">🧾 হিস্ট্রি</h2>';
+  h+='<div class="stats">'+
+     '<div class="stat"><div class="v">'+taka(st.depApprovedTotal)+'</div><div class="l">✅ অ্যাপ্রুভ ডিপোজিট • '+st.depApprovedCount+' বার</div></div>'+
+     '<div class="stat"><div class="v">'+taka(st.orderTotal)+'</div><div class="l">🛒 মোট কেনাকাটা • '+st.orderCount+' বার</div></div>'+
+     '<div class="stat"><div class="v">'+st.depPendingCount+'</div><div class="l">⏳ পেন্ডিং ডিপোজিট</div></div>'+
+     '<div class="stat"><div class="v">'+st.depRejectedCount+'</div><div class="l">❌ বাতিল ডিপোজিট</div></div></div>';
+  var cur=[], old=[];
+  visibleDeps().forEach(function(d){
+    var isOld=d.status!=="pending";
+    (isOld?old:cur).push({at:d.createdAt,html:depHistHtml(d,isOld)}); });
+  var latestConfId=latestConfirmedOrderId(visibleOrders());
+  visibleOrders().forEach(function(o){
+    /* সর্বশেষ কনফার্ম অর্ডার চলমানেই থাকবে; পরেরটা কনফার্ম হলেই আগেরটা পুরাতনে যাবে */
+    var isOld2=!isPendingOrder(o)&&o.id!==latestConfId;
+    (isOld2?old:cur).push({at:o.deliveredAt||o.createdAt,html:orderHistHtml(o,true,isOld2)}); });
+  cur.sort(function(a,b){return String(b.at).localeCompare(String(a.at));});
+  old.sort(function(a,b){return String(b.at).localeCompare(String(a.at));});
+  if(S.depJustSubmitted) h+='<div class="notice">✅ ডিপোজিট জমা হয়ে গেছে। '+DEP_WAIT_TEXT+'</div>';
+  h+=latestRejectedHtml();
+  h+='<h2 class="sec" id="pending-sec">⏳ চলমান / পেন্ডিং ('+cur.length+'টি)</h2>';
+  h+= cur.length? cur.map(function(i){return i.html;}).join("")
+                 : '<div class="empty" style="padding:14px">এখন পেন্ডিং কিছু নেই।</div>';
+  h+='<button class="oldhistbtn btn-blue" data-act="toggleoldhist">📁 পুরাতন হিস্ট্রি ('+old.length+'টি) '+(S.showOldHist?'▲':'▼')+'</button>';
+  if(S.showOldHist){
+    h+= old.length? old.map(function(i){return i.html;}).join("")
+                   : '<div class="empty" style="padding:14px">পুরাতন হিস্ট্রি খালি।</div>';
+    if(old.length) h+='<button class="btn btn-red" data-act="histdelall">🗑 পুরাতন হিস্ট্রি সব ডিলিট করুন</button>'+
+      '<div class="small" style="margin:-4px 2px 12px">শুধু পুরাতন হিস্ট্রি মুছবে — চলমান/পেন্ডিং কখনোই ডিলিট হবে না। ব্যালেন্সেও কোনো বদল হবে না।</div>';
+  }
+  return h;
+}
+function methodName(id){ var m=S.payments.filter(function(x){return x.id===id;})[0]; return m?m.name:id; }
+function pageSupport(){
+  var link=normTgLink(S.settings.supportLink)||"https://t.me/SmartBDOfficial_Admin";
+  var text=S.settings.supportText||DEFAULT_SETTINGS.supportText;
+  var m=String(link).match(/t\.me\/([A-Za-z0-9_]+)/i), sid=m?("@"+m[1]):link;
+  var chHref=normTgLink(S.settings.channelLink);
+  var h=topbar()+'<h2 class="sec">🎧 সাপোর্ট</h2><div class="panel">'+
+    
+    '<p style="font-size:15px;line-height:1.6">'+esc(text).replace(/\n/g,"<br>")+'</p>'+
+    '<div class="small">✈️ সাপোর্ট আইডি: <b style="color:#ffd76a">'+esc(sid)+'</b></div>'+
+    '<a href="'+esc(link)+'" target="_blank" style="text-decoration:none"><button class="btn btn-blue">✈️ টেলিগ্রামে সাপোর্টে যান</button></a>';
+  h+='<div style="border-top:1px solid rgba(255,255,255,.14);margin-top:12px;padding-top:12px">'+
+    '<div style="font-weight:700;font-size:15.5px">📢 আমাদের টেলিগ্রাম চ্যানেল</div>'+
+    '<p class="small" style="line-height:1.6">টেলিগ্রাম চ্যানেলে জয়েন করুন — <b>সব আপডেট এখানে পাবেন</b>, নতুন প্রোডাক্ট, অফার আর সব খবর সবার আগে চ্যানেলেই আসবে।</p>'+
+    (chHref
+      ? '<a href="'+esc(chHref)+'" target="_blank" style="text-decoration:none"><button class="btn btn-green">📢 টেলিগ্রাম চ্যানেলে জয়েন করুন</button></a>'
+      : '<button class="btn" disabled style="opacity:.55;cursor:default">📢 টেলিগ্রাম চ্যানেল — লিংক শীঘ্রই আসছে</button>')+
+    '</div>';
+  return h+"</div>";
+}
+function pageProfile(){
+  var me=S.me||{}, st=myStats();
+  var h=topbar()+'<h2 class="sec">👤 প্রোফাইল</h2>';
+  h+='<div class="stats">'+
+     '<div class="stat"><div class="v">'+taka(st.depApprovedTotal)+'</div><div class="l">💰 মোট ডিপোজিট • '+st.depApprovedCount+' বার অ্যাপ্রুভ</div></div>'+
+     '<div class="stat"><div class="v">'+taka(st.orderTotal)+'</div><div class="l">🛒 মোট কেনাকাটা • '+st.orderCount+' বার</div></div></div>';
+  h+='<div class="notice">🧾 ডিপোজিট, কেনাকাটা, পেন্ডিং আর পুরাতন হিস্ট্রি — সব এক জায়গায়, নিচের <b>হিস্ট্রি</b> বাটনে পাবেন। একই ব্যালেন্সে সব প্রোডাক্ট কেনা যাবে।</div>';
+  h+=apiSectionHtml();
+  return h;
+}
+function render(){
+  if(!IS_ADMIN&&S.page==="deposit") captureDepForm();
+  renderNav();
+  var app=document.getElementById("app");
+  if(IS_ADMIN){ app.innerHTML=renderAdmin();
+    var sf=document.getElementById("stock-file");
+    if(sf) sf.addEventListener("change",function(){
+      var f=sf.files[0]; if(!f) return;
+      var msg=document.getElementById("stock-file-msg");
+      if(msg) msg.textContent="⏳ ফাইল পড়া হচ্ছে...";
+      parseStockFile(f).then(function(pieces){
+        if(!pieces.length){ if(msg) msg.textContent="⚠️ ফাইলে কোনো স্টক পাওয়া যায়নি। প্রথম কলামে (A) প্রতি লাইনে এক পিস থাকতে হবে।"; return; }
+        if(!confirm(pieces.length+" পিস স্টক পাওয়া গেছে। যোগ করবেন?")){ if(msg) msg.textContent=""; return; }
+        toast("⏳ স্টক যোগ হচ্ছে...");
+        return encryptPieces(pieces).then(function(enc){ return addSellStock(S.sellStockFor,enc); }).then(function(n){
+          S.sellStockPieces=null; reloadAll("✅ "+pieces.length+" পিস স্টক যোগ হয়েছে, শিটে এখন আসল পিস "+n+"টা");
+          setTimeout(loadSellStockPieces,600);
+        });
+      }).catch(function(e){ if(msg) msg.textContent="⚠️ ফাইল পড়া যায়নি: "+e.message; });
+    });
+    var spi=document.getElementById("sp-image");
+    if(spi) spi.addEventListener("change",function(){
+      if(spi.files[0]) compressImage(spi.files[0],800,0.75).then(function(d){ S.tmpImage=d; toast("ছবি তৈরি, সেভ করুন"); });
+    });
+    return; }
+  if(S.page==="home") app.innerHTML=pageHome();
+  else if(S.page==="deposit") app.innerHTML=pageDeposit();
+  else if(S.page==="history") app.innerHTML=pageHistory();
+  else if(S.page==="support") app.innerHTML=pageSupport();
+  else if(S.page==="profile") app.innerHTML=pageProfile();
+  var shot=document.getElementById("dep-shot");
+  if(shot) shot.addEventListener("change",function(){
+    hideRejectedCard();
+    captureDepForm();
+    if(shot.files[0]) compressImage(shot.files[0],900,0.72).then(function(d){ captureDepForm(); S.depShot=d; render(); });
+  });
+  syncVoicePlayer(); startCoverRotation(); bindDepVideo();
+  var _da=document.getElementById("dep-amount"),_dt=document.getElementById("dep-txn");
+  if(_da) _da.addEventListener("input",function(){ S.depAmount=_da.value; if(_da.value.trim()) hideRejectedCard(); });
+  if(_dt) _dt.addEventListener("input",function(){ S.depTxn=_dt.value; if(_dt.value.trim()) hideRejectedCard(); });
+}
+/* ---------- admin UI ---------- */
+function pendingDeps(){ return S.deposits.filter(function(d){return d.status==="pending";}); }
+function renderAdmin(){
+  var p=S.adminPage;
+  if(p==="menu"){
+    var vuMenu=visibleUsers();
+    var totalBal=vuMenu.reduce(function(s,u){return s+Number(u.balance||0);},0);
+    var totalSales=S.orders.reduce(function(s,o){return s+Number(o.price||0);},0);
+    var h=topbar()+'<h2 class="sec">🛠 অ্যাডমিন প্যানেল</h2>';
+    h+='<div class="stats"><div class="stat"><div class="v">'+vuMenu.length+' জন</div><div class="l">👥 মোট ইউজার</div></div>'+
+       '<div class="stat"><div class="v">'+taka(totalBal)+'</div><div class="l">ইউজারদের মোট ব্যালেন্স</div></div>'+
+       '<div class="stat"><div class="v">'+S.orders.length+'</div><div class="l">মোট অর্ডার</div></div>'+
+       '<div class="stat"><div class="v">'+taka(totalSales)+'</div><div class="l">মোট বিক্রি</div></div></div>';
+    h+='<div class="notice">🤖 '+autoStatusLine()+"</div>";
+    var pd=pendingDeps().length;
+    var items=[["users","👥","ইউজার",vuMenu.length],
+      ["userhistory","🔎","ইউজার হিস্ট্রি (আইডি দিয়ে)",0],
+      ["broadcast","📣","সবার কাছে মেসেজ",0],
+      ["deposits","💰","ডিপোজিট",pd],
+      ["orders","🧾","অর্ডার ও হিস্ট্রি",S.orders.filter(function(o){return isPendingOrder(o);}).length],
+      ["products","📦","সব প্রোডাক্ট ও ক্যাটাগরি",S.products.length+S.sellProducts.length],
+      ["payments","💳","পেমেন্ট নম্বর",0],
+      ["settings","⚙️","অ্যাপ সেটিংস",0],
+      ["apikeys","🔑","API Key — রিসেলার",(S.apiApps||[]).filter(function(a){return a.status==="pending";}).length],
+      ["licenses","🪪","SMS অ্যাপ লাইসেন্স",(S.licenses||[]).filter(function(l){return l.status==="pending";}).length],
+      ["backup","🛡️","ব্যাকআপ ও নিরাপত্তা",0]];
+    h+='<div class="adminmenu">'+items.map(function(it){
+      return '<button data-act="adminpage" data-v="'+it[0]+'"><span class="ic">'+it[1]+"</span>"+it[2]+
+        (it[3]?'<span class="countbadge">'+it[3]+"</span>":"")+"</button>"; }).join("")+"</div>";
+    h+='<button class="btn btn-ghost" data-act="reload">🔄 রিফ্রেশ করুন</button>';
+    return h;
+  }
+  var back='<button class="backbtn" data-act="adminpage" data-v="menu">⬅️ অ্যাডমিন মেনু</button>';
+  if(p==="deposits") return back+adminDeposits();
+  if(p==="products"||p==="cats"||p==="sell") return back+adminAllProducts();
+  if(p==="product-edit") return back+adminProductEdit();
+  if(p==="cats") return back+adminCats();
+  if(p==="payments") return back+adminPayments();
+  if(p==="orders") return back+adminOrders();
+  if(p==="users") return back+adminUsers();
+  if(p==="userhistory") return back+adminUserHistory();
+  if(p==="user-detail") return '<button class="backbtn" data-act="adminpage" data-v="users">⬅️ 👥 সব ইউজার</button>'+adminUserDetail();
+  if(p==="dep-hisab") return back+adminDeposits();
+  if(p==="ord-hisab"||p==="history") return back+adminOrders();
+  if(p==="bal-hisab") return back+adminUsers();
+  if(p==="broadcast") return back+adminBroadcast();
+  if(p==="settings") return back+adminSettings();
+  if(p==="backup") return back+adminBackup();
+  if(p==="apikeys") return back+adminApiKeys();
+  if(p==="licenses") return back+adminLicenses();
+  if(p==="sell-edit") return '<button class="backbtn" data-act="adminpage" data-v="products">⬅️ সব প্রোডাক্ট ও ক্যাটাগরি</button>'+adminSellEdit();
+  if(p==="sell-stock") return '<button class="backbtn" data-act="adminpage" data-v="products">⬅️ সব প্রোডাক্ট ও ক্যাটাগরি</button>'+adminSellStock();
+  return back;
+}
+function depRow(d,actions,showDel){
+  var h='<div class="mini'+(showDel?" oldcard":"")+'"><div class="tt">'+esc(d.userName||"ইউজার")+" — "+taka(d.amount)+statusBadge(d.status)+
+    (d.suspicious?'<span class="badge b-rej">সন্দেহজনক</span>':"")+(d.auto?'<span class="badge b-ok">অটো</span>':"")+
+    (d.autoRejected?'<span class="badge b-rej">সময় শেষে অটো বাতিল</span>':"")+"</div>"+
+    '<div class="small">'+esc(methodName(d.method))+" • TrxID: "+esc(d.txn)+" • "+fmtDate(d.createdAt)+"</div>";
+  if(d.screenshot) h+='<details><summary>🖼 স্ক্রিনশট দেখুন</summary><img class="shot" src="'+d.screenshot+'"></details>';
+  if(showDel) h+='<button class="delbtn" data-act="admindel" data-v="dep:'+d.id+'">🗑 মুছুন</button>';
+  if(d.approvedAmount!=null&&Number(d.approvedAmount)!==Number(d.amount))
+    h+='<div class="small">💰 ব্যালেন্সে যোগ হয়েছে: <b>'+taka(d.approvedAmount)+'</b> (জমা দিয়েছিল '+taka(d.amount)+')</div>';
+  if(actions) h+='<label class="fl">💰 কত টাকা ব্যালেন্সে যোগ হবে? (কম টাকা এসে থাকলে সংখ্যাটা বদলে দিন)</label>'+
+    '<input id="dep-amt-'+d.id+'" type="text" inputmode="decimal" value="'+esc(d.amount)+'">'+
+    '<div class="rowbtns"><button class="btn btn-green" data-act="depapprove" data-v="'+d.id+'">✅ অ্যাপ্রুভ</button>'+
+    '<button class="btn btn-red" data-act="depreject" data-v="'+d.id+'">❌ রিজেক্ট</button></div>';
+  return h+"</div>";
+}
+function autoStatusLine(){
+  if(!S.settings.autoDeposit) return "🔴 অটো-ডিপোজিট: অফ আছে (আপনি বন্ধ রেখেছেন)";
+  if(S.watcher&&S.watcher.alive) return "🟢 অটো-ডিপোজিট: চালু আছে"+(S.watcher.lastBeat?" • শেষ চেক: "+fmtDate(S.watcher.lastBeat):"");
+  return "⚠️ অটো-ডিপোজিট: অন আছে কিন্তু সিস্টেম আটকে/বন্ধ আছে"+(S.watcher&&S.watcher.lastBeat?" • শেষ চেক: "+fmtDate(S.watcher.lastBeat):"");
+}
+function autoDepositBtn(){
+  var on=!!S.settings.autoDeposit;
+  return '<button class="btn '+(on?"btn-green":"btn-red")+'" data-act="toggleauto" style="font-size:18px;padding:16px 8px;width:100%">'+
+    (on?"🟢 অটো ডিপোজিট: অন আছে":"🔴 অটো ডিপোজিট: অফ আছে")+'</button>'+
+    '<div class="small" style="margin:4px 0 8px;text-align:center">'+(on?"অফ করতে এই বাটনে ট্যাপ করুন":"অন করতে এই বাটনে ট্যাপ করুন")+' — ট্যাপ করলেই সাথে সাথে সেভ হয়ে যাবে, আলাদা সেভ লাগবে না।</div>';
+}
+function adminDeposits(){
+  var pd=pendingDeps();
+  var done=S.deposits.length-pd.length;
+  var mins=Number(S.settings.autoRejectMinutes||0);
+  var h='<h2 class="sec">💰 ডিপোজিট ('+pd.length+'টি পেন্ডিং)</h2>';
+  h+='<div class="panel"><label class="fl">💰 ডিপোজিট চালু / বন্ধ (বন্ধ থাকলে ইউজার ডিপোজিট করতে পারবে না)</label>'+
+     '<label class="switch"><input type="checkbox" id="dep-on" '+(S.settings.depositOn===false?"":"checked")+'><span class="sl"></span></label>'+
+     '<label class="fl">🤖 অটো-ডিপোজিট অন / অফ (অফ থাকলে আপনি নিজে হাতে কনফার্ম করবেন)</label>'+autoDepositBtn()+
+     '<button class="btn btn-blue" data-act="savedepcontrols">💾 ডিপোজিট সেটিংস সেভ করুন</button></div>';
+  h+='<div class="notice">🤖 অটো-ডিপোজিট '+(S.settings.autoDeposit?"অন":"অফ")+' আছে। আসল SMS-এর টাকা ও TrxID হুবহু মিললে নিজে নিজে অ্যাপ্রুভ হবে। সন্দেহজনক বা SMS না এলে পেন্ডিং থাকবে — আপনি দেখে সিদ্ধান্ত নিন।'+
+     (mins>0?' ⏰ মিল না পেলে ডিপোজিট পেন্ডিং থাকবে (ফোন/ডেটা বন্ধ থাকলে দেরি হতে পারে) — ২৪ ঘণ্টা পরও মিল না পেলে তবেই অটো বাতিল হবে।':' ⏰ অটো বাতিল বন্ধ আছে — পেন্ডিং থাকবে, আপনি সিদ্ধান্ত নেবেন (⚙️ অ্যাপ সেটিংস থেকে সময় বসাতে পারবেন)।')+'</div>';
+  h+= pd.length? pd.map(function(d){return depRow(d,true);}).join("") : '<div class="empty">কোনো পেন্ডিং ডিপোজিট নেই।</div>';
+  var ap=S.deposits.filter(function(d){return d.status==="approved";});
+  var rj=S.deposits.filter(function(d){return d.status==="rejected";});
+  var sum=function(l){return l.reduce(function(x,d){return x+Number(d.amount||0);},0);};
+  h+='<div class="stats"><div class="stat"><div class="v">'+taka(sum(ap))+'</div><div class="l">✅ অ্যাপ্রুভ মোট • '+ap.length+'টি</div></div>'+
+     '<div class="stat"><div class="v">'+taka(sum(rj))+'</div><div class="l">❌ রিজেক্ট • '+rj.length+'টি</div></div></div>';
+  var oldDeps=S.deposits.filter(function(d){return d.status!=="pending";});
+  h+='<h2 class="sec">📂 পুরাতন ডিপোজিট হিস্ট্রি ('+oldDeps.length+'টি)</h2>';
+  h+= oldDeps.length? oldDeps.map(function(d){return depRow(d,false,true);}).join("")
+                     : '<div class="empty">পুরাতন ডিপোজিট হিস্ট্রি খালি।</div>';
+  return h;
+}
+function adminAllProducts(){
+  var h='<h2 class="sec">📦 সব প্রোডাক্ট ও ক্যাটাগরি (এক জায়গায়)</h2>'+
+    '<div class="notice">সব প্রোডাক্ট এখান থেকেই সহজে যোগ, এডিট আর ডিলিট করুন — কোডিং ফাইল/হোস্টসহ লাইভ প্রোডাক্ট, তার ক্যাটাগরি, আর সেল প্রোডাক্ট (মূল ক্যাটাগরি → আন্ডারে) সব এক পেজে।</div>'+
+    '<button class="addprodbtn" style="font-size:16px;padding:14px 8px" data-act="showmaincat">➕ নতুন মূল ক্যাটাগরি তৈরি করুন</button>'+
+    '<div class="small" style="margin:0 2px 8px">আগে মূল ক্যাটাগরি বানান (যেমন: VPN), তারপর ওই ক্যাটাগরির নিচের সবুজ বাটন দিয়ে তার আন্ডারে প্রোডাক্ট যোগ করুন।</div>';
+  if(S.showMainCat){
+    h+='<div class="panel" id="maincat-panel"><div style="font-weight:700">📁 নতুন মূল ক্যাটাগরি তৈরি করুন</div>'+
+       '<label class="fl">নাম (যেমন: VPN)</label><input id="sellcat-name" placeholder="যেমন: VPN">'+
+       '<label class="fl">আইকন (ইমোজি)</label><input id="sellcat-icon" placeholder="🛍️">'+
+       '<button class="btn btn-blue" data-act="addsellcat">➕ মূল ক্যাটাগরি তৈরি করুন</button></div>';
+  }
+  return h+adminProducts()+adminCats()+adminSell();
+}
+function adminProducts(){
+  var h='<h2 class="sec">💻 কোডিং ফাইল / হোস্টসহ লাইভ প্রোডাক্ট</h2><button class="btn btn-main" data-act="newproduct">➕ নতুন প্রোডাক্ট যোগ করুন</button>';
+  h+='<div class="small" style="margin:4px 2px 8px">কার্ডে টিপ দিলেই এডিট, লোগো, ডিলিট — সব পাবেন।</div><div class="admingrid">';
+  h+= S.products.map(function(p){
+    return '<div class="minicard" data-act="editproduct" data-v="'+p.id+'"><div class="mthumb">'+
+      (p.image?'<img src="'+p.image+'">':"💻")+'</div><div class="mtt">'+esc(p.title)+
+      (p.active===false?' <span class="badge b-rej">বন্ধ</span>':"")+'</div><div class="mss">'+
+      esc(catName(p.categoryId))+'<br>💰 '+(planMinPrice(p)!=null?taka(planMinPrice(p))+" থেকে ("+prodPlans(p).length+" প্ল্যান)":taka(p.priceFile))+(p.priceHost?" • হোস্ট "+taka(p.priceHost):"")+
+      '<br>'+(p.hasFile?"📎 ফাইল আছে":"⚠️ ফাইল নাই")+planStockSummary(p)+'</div></div>';
+  }).join("");
+  h+='<div class="minicard addcard" data-act="newproduct">➕<br>নতুন প্রোডাক্ট<br>যোগ করুন</div></div>';
+  return h;
+}
+function adminProductEdit(){
+  var p=S.products.filter(function(x){return x.id===S.editId;})[0]||{title:"",categoryId:(S.cats[0]||{}).id||"",desc:"",image:"",priceFile:"",priceHost:"",active:true,hasFile:false,fileName:""};
+  var h='<h2 class="sec">'+(S.editId?"✏️ প্রোডাক্ট এডিট":"➕ নতুন প্রোডাক্ট")+'</h2><div class="panel">';
+  h+='<label class="fl">টাইটেল *</label><input id="pr-title" value="'+esc(p.title)+'">';
+  h+='<label class="fl">ক্যাটাগরি</label><select id="pr-cat">'+S.cats.map(function(c){
+    return '<option value="'+c.id+'"'+(p.categoryId===c.id?" selected":"")+">"+esc(c.icon||"")+" "+esc(c.name)+"</option>"; }).join("")+"</select>";
+  var curType=productType(p);
+  h+='<label class="fl">প্রোডাক্টের ধরন (হোস্টসহ লাইভে ক্রেতা কী দেবে: মিনি অ্যাপ = বটের টোকেন + বটের লিংক, টেলিগ্রাম বট = টোকেন + লিংক + অ্যাডমিন আইডি, ওয়েবসাইট/অন্যান্য = কিছুই না)</label><select id="pr-type">'+
+     Object.keys(PRODUCT_TYPES).map(function(k){ return '<option value="'+k+'"'+(curType===k?" selected":"")+">"+PRODUCT_TYPES[k]+"</option>"; }).join("")+"</select>";
+  h+='<label class="fl">বিবরণ</label><textarea id="pr-desc">'+esc(p.desc||"")+"</textarea>";
+  h+='<label class="fl">🖼 প্রোডাক্টের লোগো (ফোনের গ্যালারি/ফাইল ম্যানেজার থেকে)</label><input id="pr-image" type="file" accept="image/*">';
+  if(p.image||S.tmpImage) h+='<img class="shot" src="'+(S.tmpImage||p.image)+'">';
+  h+='<label class="fl">কোডিং ফাইলের দাম (৳) *</label><input id="pr-pricefile" type="number" value="'+esc(p.priceFile)+'">';
+  h+='<label class="fl">হোস্টসহ লাইভ দাম (৳) — না দিলে এই অপশন দেখাবে না</label><input id="pr-pricehost" type="number" value="'+esc(p.priceHost||"")+'">';
+  h+=planEditorHtml("pr",p);
+  h+=buyerFieldsEditorHtml("pr",p);
+  h+='<label class="fl">📎 কোডিং ফাইল আপলোড করুন (ফোনের ফাইল ম্যানেজার থেকে) '+(p.hasFile?"— এখন আছে: "+esc(p.fileName||""):"")+'</label>'+
+     '<input id="pr-file" type="file"><div class="small">কিনলেই এই ফাইলটা ক্রেতার কাছে সঙ্গে সঙ্গে অটোমেটিক পৌঁছে যাবে। সর্বোচ্চ ১০MB পর্যন্ত ফাইল আপলোড হবে।</div>';
+  h+='<label class="fl">চালু রাখুন</label><label class="switch"><input type="checkbox" id="pr-active" '+(p.active!==false?"checked":"")+'><span class="sl"></span></label>';
+  h+='<button class="btn btn-main" data-act="saveproduct">💾 সেভ করুন</button>';
+  h+='<button class="btn btn-blue" data-act="newproduct">➕ আরেকটা নতুন প্রোডাক্ট যোগ করুন</button>';
+  if(S.editId) h+='<button class="btn btn-red" data-act="delproduct" data-v="'+S.editId+'">🗑 প্রোডাক্ট মুছুন</button>';
+  return h+"</div>";
+}
+function adminCats(){
+  var h='<h2 class="sec">🗂 ডেভেলপার প্রোডাক্টের ক্যাটাগরি</h2><div class="panel"><label class="fl">নতুন ক্যাটাগরির নাম</label>'+
+    '<input id="cat-name" placeholder="যেমন: ওয়েবসাইট"><label class="fl">আইকন (ইমোজি)</label><input id="cat-icon" placeholder="🌐">'+
+    '<button class="btn btn-main" data-act="addcat">➕ যোগ করুন</button></div>';
+  h+='<div class="admingrid">'+S.cats.map(function(c){
+    return '<div class="minicard"><div class="mthumb">'+esc(c.icon||"📦")+'</div><div class="mtt">'+esc(c.name)+
+      '</div><div class="mss">'+(c.active===false?"⏸ বন্ধ আছে":"▶️ চালু আছে")+'</div>'+
+      '<div class="mbtns"><button class="copybtn" data-act="renamecat" data-v="'+c.id+'">✏️ নাম</button>'+
+      '<button class="copybtn" data-act="togglecat" data-v="'+c.id+'">'+(c.active===false?"চালু":"বন্ধ")+'</button>'+
+      '<button class="copybtn" style="background:#ef4444;color:#fff" data-act="delcat" data-v="'+c.id+'">মুছুন</button></div></div>';
+  }).join("")+'</div>';
+  return h;
+}
+function adminSell(){
+  var totalStock=S.sellProducts.reduce(function(x,p){return x+sellTotalStock(p);},0);
+  var sellOrders=S.orders.filter(function(o){return o.kind==="sell";});
+  var pendDel=sellOrders.filter(function(o){return o.status==="pending-delivery"&&o.option==="manual";});
+  var sales=sellOrders.filter(function(o){return o.status!=="rejected";})
+    .reduce(function(x,o){return x+Number(o.price||0);},0);
+  var h='<h2 class="sec">🛍️ সেল প্রোডাক্ট (সেল বটের সিস্টেম)</h2>';
+  h+='<div class="notice">সেল বটের মতোই: <b>📁 মূল ক্যাটাগরি → আন্ডারে ক্যাটাগরি</b> (এক ধাপই)। '+
+     'নাম আর রেট আনা হয়েছে, <b>স্টক খালি</b> — একই আইডি দুই জায়গায় থাকবে না, এখানে নতুন স্টক যোগ করুন। '+
+     'স্টক এনক্রিপ্ট করে রাখা হয়, ইউজাররা শুধু স্টক সংখ্যা দেখবে।</div>';
+  h+='<div class="stats"><div class="stat"><div class="v">'+S.sellCats.length+'টি</div><div class="l">📁 মূল ক্যাটাগরি</div></div>'+
+     '<div class="stat"><div class="v">'+S.sellProducts.length+'টি</div><div class="l">💎 আন্ডারের ক্যাটাগরি</div></div>'+
+     '<div class="stat"><div class="v">'+totalStock+' পিস</div><div class="l">📦 মোট স্টক</div></div>'+
+     '<div class="stat"><div class="v">'+taka(sales)+'</div><div class="l">🛒 সেল বিক্রি ('+sellOrders.length+' অর্ডার)</div></div></div>';
+  if(pendDel.length){
+    h+='<div class="notice">🟡📦 ম্যানুয়াল ডেলিভারি বাকি '+pendDel.length+'টি — সব পেন্ডিং রিকোয়েস্ট এক জায়গায়, '+
+       '<b>🧾 অর্ডার ও হিস্ট্রি</b> পেজে পাবেন।</div>'+
+       '<button class="btn btn-blue" data-act="adminpage" data-v="orders">🧾 সব পেন্ডিং রিকোয়েস্ট দেখুন ('+pendDel.length+'টি)</button>';
+  }
+  h+='<h2 class="sec">🟢➕ নতুন অ্যাকাউন্ট যোগ</h2><div class="small" style="margin:0 2px 6px">⚡ অটোমেটিক = শিট ফাইলে স্টক • 🤝 ম্যানুয়ালি = হাতে পাঠাবেন • ⏳ দিন হিসেবে = VPN-এর মতো</div><div class="catactions" style="margin:0 0 10px">'+
+     '<button class="copybtn" data-act="newsellproduct" data-v="auto">⚡ অটোমেটিক</button>'+
+     '<button class="copybtn" data-act="newsellproduct" data-v="manual">🤝 ম্যানুয়ালি</button>'+
+     '<button class="copybtn" data-act="newsellproduct" data-v="days">⏳ দিন হিসেবে</button></div>';
+  h+='<div class="panel"><div style="font-weight:700">⚙️ সেল সেটিংস (সেল বটের মতো)</div>'+
+     '<label class="fl">🟢📦 কমপক্ষে কত পিস নিতে হবে (সবগুলোর জন্য)</label>'+
+     '<input id="sell-set-minqty" type="number" value="'+esc((S.settings||{}).sellMinQty||1)+'">'+
+     '<button class="btn btn-blue" data-act="savesellsettings">💾 সেটিংস সেভ করুন</button>'+
+     '<button class="btn btn-red" data-act="clearallsellstock">🔴🗑 সব সেল স্টক মুছুন</button></div>';
+  h+='<div class="panel"><div style="font-weight:700">🟢🤝 ম্যানুয়ালি সেল করুন</div>'+
+     '<div class="small">কাস্টমারের টেলিগ্রাম আইডি / @ইউজারনেম / নাম লিখুন। দাম 0 দিলে ব্যালেন্স কাটবে না (বাইরে টাকা নেওয়া)।</div>'+
+     '<label class="fl">কাস্টমার (আইডি / @ইউজারনেম / নাম)</label><input id="ms-user" placeholder="যেমন: 123456789 বা @username">'+
+     '<label class="fl">কত টাকা দাম নিবেন (0 = বাইরে টাকা নেওয়া)</label><input id="ms-price" type="number" step="any" value="0">'+
+     '<label class="fl">অ্যাকাউন্টটা লিখুন (প্রতি লাইনে এক পিস)</label><textarea id="ms-text" style="min-height:90px"></textarea>'+
+     '<button class="btn btn-main" data-act="manualsell">🤝 পাঠিয়ে দিন</button></div>';
+  if(!S.sellCats.length) h+='<div class="empty">কোনো মূল ক্যাটাগরি নেই।</div>';
+  S.sellCats.forEach(function(c){
+    var list=S.sellProducts.filter(function(p){return p.categoryId===c.id;});
+    var catStock=list.reduce(function(x,p){return x+sellTotalStock(p);},0);
+    h+='<div class="cathead"><div class="ct">📁 '+esc(c.icon||"🛍️")+" "+esc(c.name)+(c.active===false?' <span class="badge b-rej">বন্ধ</span>':"")+'</div>'+
+       '<div class="cs">আন্ডারে '+list.length+'টি প্রোডাক্ট • মোট স্টক '+catStock+' পিস</div>'+
+       '<div class="catactions"><button class="copybtn" data-act="renamesellcat" data-v="'+c.id+'">✏️ নাম বদলান</button>'+
+       '<button class="copybtn" data-act="togglesellcat" data-v="'+c.id+'">'+(c.active===false?"▶️ চালু করুন":"⏸ বন্ধ করুন")+'</button>'+
+       '<button class="copybtn" style="background:#ef4444;color:#fff" data-act="delsellcat" data-v="'+c.id+'">🗑 মুছুন</button></div></div>';
+    h+='<button class="addprodbtn" data-act="newsellproduct" data-v="auto:'+c.id+'">➕ এই ক্যাটাগরিতে ('+esc(c.name)+') প্রোডাক্ট যোগ করুন</button>';
+    h+='<div class="small" style="margin:0 2px 6px">কার্ডে টিপ দিলে এডিট / স্টক / লোগো / ডিলিট — সব পাবেন।</div>';
+    h+='<div class="admingrid">'+list.map(function(p){
+      var stock=sellDisplayStock(p);
+      return '<div class="minicard" data-act="editsellproduct" data-v="'+p.id+'"><div class="mthumb">'+
+        (p.image?'<img src="'+p.image+'">':esc(c.icon||"💎"))+'</div><div class="mtt">💎 '+esc(sellTitle(p))+
+        (p.active===false?' <span class="badge b-rej">বন্ধ</span>':"")+'</div><div class="mss">'+
+        '💰 <b>'+taka(sellRate(p))+'/পিস</b><br>📦 স্টক <b>'+stock+' পিস</b>'+planStockSummary(p)+'<br>'+
+        (p.mode==="manual"?"🤝 ম্যানুয়াল":"⚡ অটোমেটিক")+' • কমপক্ষে '+sellMinQty(p)+'</div></div>';
+    }).join("")+
+    '<div class="minicard addcard" data-act="newsellproduct" data-v="auto:'+c.id+'">➕<br>এই ক্যাটাগরিতে<br>যোগ করুন</div></div>';
+  });
+  var orphans=S.sellProducts.filter(function(p){return !S.sellCats.some(function(c){return c.id===p.categoryId;});});
+  if(orphans.length){
+    h+='<div class="cathead"><div class="ct">📦 মূল ক্যাটাগরি ছাড়া</div><div class="cs">আন্ডারে '+orphans.length+'টি প্রোডাক্ট</div></div><div class="admingrid">'+orphans.map(function(p){
+      return '<div class="minicard" data-act="editsellproduct" data-v="'+p.id+'"><div class="mthumb">'+
+        (p.image?'<img src="'+p.image+'">':"💎")+'</div><div class="mtt">💎 '+esc(sellTitle(p))+
+        '</div><div class="mss">💰 '+taka(sellRate(p))+'/পিস<br>📦 স্টক <b>'+sellDisplayStock(p)+' পিস</b>'+planStockSummary(p)+'</div></div>';
+    }).join("")+'</div>';
+  }
+  return h;
+}
+function adminSellEdit(){
+  var p=S.sellProducts.filter(function(x){return x.id===S.sellEditId;})[0]||
+    {title:"",categoryId:S.sellNewCat||(S.sellCats[0]||{}).id||"",desc:"",image:"",priceFile:"",active:true,
+     stockCount:0,mode:S.sellNewMode==="manual"?"manual":"auto",manualStock:0,
+     durationDays:"",minQty:""};
+  var mode=p.mode==="manual"?"manual":"auto";
+  var h='<h2 class="sec">'+(S.sellEditId?"✏️ ক্যাটাগরি এডিট":"➕ নতুন অ্যাকাউন্ট যোগ")+'</h2><div class="panel">';
+  h+='<label class="fl">📁 মূল ক্যাটাগরি (এর আন্ডারে থাকবে — এক ধাপই)</label><select id="sp-cat">'+S.sellCats.map(function(c){
+    return '<option value="'+c.id+'"'+(p.categoryId===c.id?" selected":"")+">"+esc(c.icon||"")+" "+esc(c.name)+"</option>"; }).join("")+"</select>";
+  h+='<label class="fl">🔵✏️ নাম *</label><input id="sp-title" value="'+esc(p.title)+'" placeholder="যেমন: Nord VPN">';
+  h+='<label class="fl">🟡💰 রেট — এক পিস কত টাকা *</label><input id="sp-pricefile" type="number" step="any" value="'+esc(p.priceFile)+'">';
+  h+=planEditorHtml("sp",p);
+  h+=buyerFieldsEditorHtml("sp",p);
+  h+='<label class="fl">🤝 সেলের ধরন</label><select id="sp-mode">'+
+     '<option value="auto"'+(mode==="auto"?" selected":"")+'>🟢⚡ অটোমেটিক সেল (শিট ফাইলে স্টক)</option>'+
+     '<option value="manual"'+(mode==="manual"?" selected":"")+'>🟣🤝 ম্যানুয়ালি সেল (হাতে পাঠাব)</option></select>';
+  h+='<label class="fl">🤝 ম্যানুয়াল পুলের স্টক সংখ্যা (শিট পিসের বাইরে আলাদা হাতে-ডেলিভারির ইনভেন্টরি; শিটে স্টক রাখলে এখানে আবার বসাবেন না — ডাবল হিসাব হবে)</label>'+
+     '<input id="sp-manualstock" type="number" value="'+esc(Number(p.manualStock||0))+'">';
+  h+='<label class="fl">🟡⏳ কতদিন ব্যবহার করা যাবে (দিন, না থাকলে 0)</label>'+
+     '<input id="sp-days" type="number" value="'+esc(Number(p.durationDays||0))+'">';
+  h+='<label class="fl">🟣📏 রুলস: কমপক্ষে কত পিস নিতে হবে (খালি = সবার নিয়ম)</label>'+
+     '<input id="sp-minqty" type="number" value="'+esc(p.minQty||"")+'">';
+  h+='<label class="fl">বিবরণ</label><textarea id="sp-desc">'+esc(p.desc||"")+"</textarea>";
+  h+='<label class="fl">🖼 প্রোডাক্টের লোগো (ফোনের গ্যালারি/ফাইল ম্যানেজার থেকে)</label><input id="sp-image" type="file" accept="image/*">';
+  if(p.image||S.tmpImage) h+='<img class="shot" src="'+(S.tmpImage||p.image)+'">';
+  h+='<div class="small">📦 এখন মোট স্টক: <b>'+sellTotalStock(p)+' পিস</b> — শিটে <b>'+sellSheetStock(p)+' পিস</b>'+
+     (mode==="manual"?(" + ম্যানুয়াল <b>"+sellManualStock(p)+" পিস</b>"):"")+
+     ' — শিট দিয়ে স্টক যোগ করতে 📦 স্টক বাটনে ট্যাপ করুন।</div>';
+  h+='<label class="fl">চালু রাখুন</label><label class="switch"><input type="checkbox" id="sp-active" '+(p.active!==false?"checked":"")+'><span class="sl"></span></label>';
+  h+='<button class="btn btn-main" data-act="savesellproduct">💾 সেভ করুন</button>';
+  if(S.sellEditId){
+    h+='<button class="btn btn-blue" data-act="sellstock" data-v="'+S.sellEditId+'">🟢📥 শিট দিয়ে আরও স্টক যোগ</button>';
+    h+='<button class="btn btn-red" data-act="delsellproduct" data-v="'+S.sellEditId+'">🔴🗑 এই অ্যাকাউন্ট ডিলিট করুন</button>';
+    h+='<button class="btn btn-blue" data-act="newsellproduct" data-v="auto:'+p.categoryId+'">🟢➕ এই ক্যাটাগরিতে নতুন প্রোডাক্ট যোগ করুন</button>';
+  }
+  return h+"</div>";
+}
+function adjChipsHtml(target){
+  return '<div class="rowbtns" style="margin:7px 0">'+[1,5,10,50,100,500].map(function(n){
+    return '<button class="adjchip" data-act="adjchip" data-v="'+target+':'+n+'">'+n+'</button>';}).join("")+'</div>';
+}
+function easyStockAdjustHtml(p){
+  var pls=prodPlans(p);
+  var h='<div class="panel" style="border:2px solid rgba(16,185,129,.6)"><div style="font-weight:800;font-size:17px">⚡ সহজে স্টক বাড়ান / কমান</div>'+
+    '<div class="small" style="margin:5px 0">পরিমাণ লিখুন বা নিচের সংখ্যায় টিপ দিন, তারপর বড় বাটনে টিপ দিলেই সেভ হয়ে যাবে। এখন মোট স্টক <b>'+sellTotalStock(p)+' পিস</b> (শিট '+sellSheetStock(p)+' + ম্যানুয়াল '+sellManualStock(p)+')</div>';
+  h+='<div style="font-weight:700;margin-top:10px">🤝 ম্যানুয়াল স্টক — এখন <b>'+sellManualStock(p)+' পিস</b>'+(p.mode!=="manual"?' <span class="small">(ম্যানুয়াল মোড চালু করলে মোটে যোগ হবে)</span>':"")+'</div>'+
+    '<input id="adj-manual-amt" class="adjamt" type="number" inputmode="numeric" min="1" placeholder="কত পিস?">'+adjChipsHtml("adj-manual-amt")+
+    '<div class="rowbtns"><button class="btn btn-green adjbig" data-act="adjmanual" data-v="'+p.id+':1">➕ বাড়ান</button>'+
+    '<button class="btn btn-red adjbig" data-act="adjmanual" data-v="'+p.id+':-1">➖ কমান</button></div>';
+  h+='<div style="font-weight:700;margin-top:14px">📊 শিট স্টক — এখন <b>'+sellSheetStock(p)+' পিস</b></div>'+
+    '<input id="adj-sheet-amt" class="adjamt" type="number" inputmode="numeric" min="1" placeholder="কত পিস কমাবেন?">'+adjChipsHtml("adj-sheet-amt")+
+    '<div class="rowbtns"><button class="btn btn-green adjbig" data-act="adjsheetplus" data-v="'+p.id+'">➕ শিট/লেখা দিয়ে বাড়ান</button>'+
+    '<button class="btn btn-red adjbig" data-act="adjsheetminus" data-v="'+p.id+'">➖ কমান (ফাইল ডাউনলোড)</button></div>'+
+    '<div class="small">শিট স্টক বাড়াতে আসল আইডি লাগবে — বাটনে টিপ দিলে নিচের ফাইল/লিংক/লেখার জায়গায় নিয়ে যাবে। কমালে আইডিগুলো শিট ফাইলে ডাউনলোড হয়ে স্টক থেকে মুছে যাবে।</div>';
+  if(pls.length){
+    h+='<div style="font-weight:700;margin-top:14px">🏷️ প্ল্যানের স্টক বাড়ান / কমান</div>';
+    pls.forEach(function(pl,i){
+      var s=planStockOf(pl);
+      h+='<div style="margin-top:9px"><b>'+esc(pl.label)+'</b> — এখন '+(s===null?'আলাদা স্টক বসানো নেই (মোট স্টক থেকে বিক্রি হয়)':'<b>'+s+' পিস</b>')+'</div>'+
+        '<input id="adj-plan-amt-'+i+'" class="adjamt" type="number" inputmode="numeric" min="1" placeholder="কত পিস?">'+adjChipsHtml("adj-plan-amt-"+i)+
+        '<div class="rowbtns"><button class="btn btn-green adjbig" data-act="adjplan" data-v="'+p.id+':'+i+':1">➕ বাড়ান</button>'+
+        '<button class="btn btn-red adjbig" data-act="adjplan" data-v="'+p.id+':'+i+':-1">➖ কমান</button></div>';
+    });
+  }
+  return h+'</div>';
+}
+
+
+/* ---------- অ্যাডমিন স্টক শিট (গুগল শিটের মতো A/B/C টেবিল) ----------
+   ছোট কার্ডে ট্যাপ করলে খোলে। উপরে পেস্ট/লেখার খালি সারি, নিচে বাকি
+   থাকা আসল স্টক সিরিয়ালে। বিক্রি হলে পিস স্টক থেকে মুছে যায়, তাই
+   সারিটা এখান থেকে নিজে নিজে সরে যায়। ক্রেতার শিট-ফাইল ডেলিভারি
+   আগের মতোই আলাদা — এটা শুধু অ্যাডমিনের হিসাব/যোগ করার জায়গা। */
+function stockSoldCount(pid){
+  return (S.orders||[]).filter(function(o){
+    return o.kind==="sell"&&o.productId===pid&&(o.status==="delivered"||o.status==="done");
+  }).reduce(function(a,o){ return a+Math.max(0,parseInt(o.qty,10)||0); },0);
+}
+function stockSheetDraft(pid){
+  if(S.stockSheetFor!==pid||!Array.isArray(S.stockSheetRows)){
+    S.stockSheetFor=pid; S.stockSheetRows=[];
+    for(var i=0;i<12;i++) S.stockSheetRows.push(["","",""]);
+  }
+  return S.stockSheetRows;
+}
+function stockColName(i){ var s=""; i++; while(i>0){ var m=(i-1)%26; s=String.fromCharCode(65+m)+s; i=Math.floor((i-1)/26); } return s; }
+function stockSheetDraftPieces(){
+  return (S.stockSheetRows||[]).map(function(r){
+    var cells=(r||[]).map(function(x){return String(x==null?"":x).trim();});
+    while(cells.length&&!cells[cells.length-1]) cells.pop();
+    return cells.join("\t");
+  }).filter(function(t){ return t.split("\t")[0].trim(); });
+}
+function stockSheetSyncDom(){
+  Array.prototype.forEach.call(document.querySelectorAll(".stockgrid input[data-r]"),function(inp){
+    var r=parseInt(inp.getAttribute("data-r"),10), c=parseInt(inp.getAttribute("data-c"),10);
+    if(S.stockSheetRows&&S.stockSheetRows[r]) S.stockSheetRows[r][c]=inp.value;
+  });
+}
+function stockSheetCell(inp){
+  var r=parseInt(inp.getAttribute("data-r"),10), c=parseInt(inp.getAttribute("data-c"),10);
+  if(S.stockSheetRows&&S.stockSheetRows[r]) S.stockSheetRows[r][c]=inp.value;
+  var el=document.getElementById("stock-sheet-draft-count");
+  if(el) el.textContent=stockSheetDraftPieces().length;
+}
+function stockSheetPaste(ev,inp){
+  var txt="";
+  try{ txt=(ev.clipboardData||window.clipboardData).getData("text"); }catch(e){}
+  if(!txt||(!/\t/.test(txt)&&!/\n/.test(txt))) return true;
+  ev.preventDefault();
+  var rows=parseStockText(txt,false);
+  if(!rows.length){ toast("পেস্টে কোনো পিস পাওয়া যায়নি ভাই"); return false; }
+  var r0=parseInt(inp.getAttribute("data-r"),10)||0, c0=parseInt(inp.getAttribute("data-c"),10)||0;
+  var draft=stockSheetDraft(S.sellStockFor);
+  rows.forEach(function(line,i){
+    var cells=line.split("\t");
+    while(draft.length<=r0+i) draft.push(["","",""]);
+    cells.forEach(function(val,j){
+      while(draft[r0+i].length<=c0+j) draft[r0+i].push("");
+      draft[r0+i][c0+j]=val;
+    });
+  });
+  render();
+  setTimeout(function(){ var g=document.getElementById("stock-sheet-grid");
+    if(g) g.scrollIntoView({behavior:"smooth",block:"start"}); },60);
+  toast("📋 "+rows.length+" সারি পেস্ট হয়েছে — নিচে 💾 সেভ বাটনে টিপ দিন");
+  return false;
+}
+function stockSheetHtml(p){
+  var remaining=(S.sellStockPieces?S.sellStockPieces.length:sellSheetStock(p));
+  var sold=stockSoldCount(p.id);
+  var card='<button class="stocksheetcard" data-act="stocksheetopen" data-v="'+p.id+'"><span class="ic">📊</span>'+
+    '<span><span class="tt">স্টক শিট খুলুন</span><span class="ss" style="display:block">অ্যাকাউন্ট/প্রোডাক্ট দেখুন • পেস্ট করে স্টক যোগ করুন<br>বাকি <b>'+remaining+' পিস</b> • বিক্রি হয়ে গেছে <b>'+sold+' পিস</b></span></span>'+
+    '<span class="go">'+(S.stockSheetOpen?"▾":"›")+'</span></button>';
+  if(!S.stockSheetOpen) return card;
+  var draft=stockSheetDraft(p.id);
+  var width=3;
+  draft.forEach(function(r){ width=Math.max(width,(r||[]).length); });
+  (S.sellStockPieces||[]).forEach(function(pc){ width=Math.max(width,String(pc.text||"").split("\t").length); });
+  width=Math.min(width,8);
+  function head(extra){
+    var h='<tr><th class="rownum"></th>';
+    for(var c=0;c<width;c++) h+='<th>'+stockColName(c)+'</th>';
+    return h+(extra||"")+'</tr>';
+  }
+  var h=card+'<div class="panel" id="stock-sheet-grid" style="border:2px solid rgba(52,211,153,.65)">'+
+    '<div style="font-weight:900;font-size:17px">📊 স্টক শিট — '+esc(sellTitle(p))+'</div>'+
+    '<div class="stockcounts">'+
+    '<div class="stockcount"><div class="v">'+remaining+'</div><div class="l">✅ বাকি আছে (পিস)</div></div>'+
+    '<div class="stockcount"><div class="v">'+sold+'</div><div class="l">🛒 বিক্রি হয়ে গেছে (পিস)</div></div>'+
+    '<div class="stockcount"><div class="v">'+(remaining+sold)+'</div><div class="l">🧮 বাকি + বিক্রি</div></div></div>'+
+    '<div class="small">গুগল শিট থেকে সারি কপি করে নিচের <b>A ঘরে পেস্ট</b> করুন — A, B, C ঘর সিরিয়াল অনুযায়ী বসে যাবে। এক সারি = এক পিস। হাতে লিখলেও হবে। তারপর সেভ চাপলেই এনক্রিপ্ট হয়ে স্টকে যোগ হবে।</div>'+
+    '<div style="font-weight:800;margin-top:10px">➕ নতুন স্টক পেস্ট/লিখুন <span class="small">(এখন <b id="stock-sheet-draft-count">'+stockSheetDraftPieces().length+'</b> সারি)</span></div>'+
+    '<div class="stockgridwrap"><table class="stockgrid">'+head("")+
+    draft.map(function(r,i){
+      var row='<tr><td class="rownum">'+(i+1)+'</td>';
+      for(var c=0;c<width;c++)
+        row+='<td><input data-r="'+i+'" data-c="'+c+'" value="'+esc((r||[])[c]||"")+'" oninput="stockSheetCell(this)" onpaste="return stockSheetPaste(event,this)" autocomplete="off" autocapitalize="off" spellcheck="false"></td>';
+      return row+'</tr>';
+    }).join("")+'</table></div>'+
+    '<div class="rowbtns"><button class="copybtn" data-act="stocksheetaddrows">➕ আরো সারি</button>'+
+    '<button class="copybtn" data-act="stocksheetclear">🧹 খালি করুন</button></div>'+
+    '<button class="btn btn-green" data-act="stocksheetsave" data-v="'+p.id+'">💾 শিটের স্টক সেভ করুন</button>'+
+    '<div class="small" id="stock-sheet-msg"></div>'+
+    '<div style="font-weight:800;margin-top:14px">📦 বাকি থাকা স্টক — সিরিয়াল অনুযায়ী</div>'+
+    '<div class="small">বিক্রি হয়ে গেলে ওই সারি এখান থেকে নিজে নিজে সরে যাবে। উপর থেকে সিরিয়ালে বিক্রি হয়।</div>';
+  if(S.sellStockPieces&&S.sellStockPieces.length)
+    h+='<input id="stock-search" type="search" placeholder="🔎 আইডি/পিস খুঁজুন..." oninput="filterStockPieces(this.value)" style="margin:6px 0">'+
+       '<div class="small" id="stock-search-count">মোট '+S.sellStockPieces.length+' পিস</div>';
+  if(S.sellStockPieces===null) h+='<div class="empty">লোড হচ্ছে...</div>';
+  else if(!S.sellStockPieces.length) h+='<div class="empty">শিট স্টক খালি — উপরে পেস্ট করে সেভ করুন ভাই।</div>';
+  else{
+    h+='<div class="stockgridwrap"><table class="stockgrid">'+head('<th>টিক / মুছুন</th>')+
+      S.sellStockPieces.slice(0,300).map(function(pc,i){
+        var cells=String(pc.text||"").split("\t");
+        var row='<tr class="stockpiece" data-search="'+esc(String(pc.text||"").toLowerCase())+'"><td class="rownum">'+(i+1)+'</td>';
+        for(var c=0;c<width;c++) row+='<td class="cell">'+esc(cells[c]||"")+'</td>';
+        row+='<td class="actcell"><input type="checkbox" class="stockpick" value="'+i+'" style="width:20px;height:20px;min-width:20px;vertical-align:middle"> '+
+          '<button class="copybtn" style="background:#ef4444;color:#fff;padding:5px 7px" data-act="delstockpiece" data-v="'+pc.chunkId+":"+pc.index+'">মুছুন</button></td></tr>';
+        return row;
+      }).join("")+'</table></div>';
+    if(S.sellStockPieces.length>300) h+='<div class="small">প্রথম ৩০০ সারি দেখানো হচ্ছে, মোট বাকি '+S.sellStockPieces.length+' পিস।</div>';
+    h+='<button class="btn btn-red" data-act="clearstock" data-v="'+p.id+'">🗑 সব শিট স্টক আউট করে ফাইল ডাউনলোড করুন ('+S.sellStockPieces.length+' পিস)</button>';
+  }
+  return h+'</div>';
+}
+
+function adminSellStock(){
+  var p=S.sellProducts.filter(function(x){return x.id===S.sellStockFor;})[0];
+  if(!p) return '<div class="empty">প্রোডাক্ট পাওয়া যায়নি।</div>';
+  var h='<h2 class="sec">📦 স্টক — 💎 '+esc(sellTitle(p))+'</h2>';
+  h+='<div class="stats"><div class="stat"><div class="v">'+sellTotalStock(p)+' পিস</div><div class="l">📦 মোট স্টক</div></div>'+
+     '<div class="stat"><div class="v">'+sellSheetStock(p)+' পিস</div><div class="l">📊 শিট স্টক (অটো ডেলিভারি)</div></div>'+
+     '<div class="stat"><div class="v">'+sellManualStock(p)+' পিস</div><div class="l">🤝 ম্যানুয়াল স্টক সংখ্যা</div></div>'+
+     '<div class="stat"><div class="v">'+taka(sellRate(p))+'</div><div class="l">💰 রেট /পিস</div></div></div>';
+  h+=stockSheetHtml(p);
+  h+=easyStockAdjustHtml(p);
+  h+='<div class="panel"><div style="font-weight:700">🟢📥 গুগল শিট ফাইল দিয়ে স্টক যোগ করুন</div>'+
+     '<div class="small" style="margin:5px 0">সেল বটের মতোই: শিটে যাই থাকুক, হিসাব <b>A ঘরের লাইন</b> ধরে — A ঘরে যত লাইন, তত পিস। পুরো লাইনটাই (A, B, C ঘর) ক্রেতা পাবে। .xlsx / .csv / .tsv / .txt চলবে। '+
+     '🔒 স্টক এনক্রিপ্ট করে রাখা হয় — বাইরে থেকে কেউ পড়তে পারবে না।</div>'+
+     '<input id="stock-file" type="file" accept=".xlsx,.csv,.tsv,.txt">'+
+     '<div class="small" id="stock-file-msg"></div>'+
+     '<label class="fl">🔗 অথবা গুগল শিটের পাবলিক লিংক দিন</label>'+
+     '<input id="stock-sheet-link" type="url" placeholder="https://docs.google.com/spreadsheets/d/..." value="'+esc(p.sheetLink||"")+'">'+
+     '<div class="small">শিটটা আগে পাবলিক করুন: শিটে Share → General access → Anyone with the link। A ঘরের প্রতি লাইন = এক পিস। লিংক দিয়ে স্টক যোগ করলেই <b>লিংকটা এই প্রোডাক্টে সেভ হয়ে থাকবে</b> — পরে ওই একই শিটে অ্যাকাউন্ট যোগ/বাদ দিলে <b>অটো সিঙ্ক</b> হবে, লিংক আবার দিতে হবে না।</div>'+
+     (p.sheetLink?'<div class="sheetlinkbox">🔗 <b>সেভ করা শিট লিংক:</b> '+esc(p.sheetLink)+
+       '<br>🔄 <b>সিঙ্ক অবস্থা:</b> '+esc(p.sheetSyncStatus&&p.sheetSyncStatus!=="saved"?p.sheetSyncStatus:"লিংক সেভ করা আছে — অটো সিঙ্ক চালু")+
+       ((p.sheetLastSyncAt||p.sheetSyncAt)?'<br>🕐 শেষ সিঙ্ক: '+esc(fmtDate(p.sheetLastSyncAt||p.sheetSyncAt)):"")+
+       (p.sheetSyncCount!=null?'<br>📦 শেষ সিঙ্কে শিটে ছিল: '+esc(p.sheetSyncCount)+' পিস':"")+"</div>":"")+
+     '<div class="notice" style="margin:9px 0">⚠️ <b>মনে রাখুন ভাই:</b> পাবলিক লিংকটা শুধু <b>পড়া</b> যায়, লেখা/মোছা যায় না। তাই বিক্রি হয়ে যাওয়া পিস আপনার <b>গুগল শিটের ভিতর থেকে নিজে নিজে মুছবে না</b> — গুগল লগইনের অনুমতি ছাড়া শিটের ভিতরে ঢুকে মোছা সম্ভব না। স্টোরের স্টক থেকে বিক্রি হওয়া পিস ঠিকই কমে যাবে। আসল বাকি কত পিস আছে সেটা দেখতে নিচের <b>বাকি স্টক শিট ডাউনলোড</b> বাটন চাপুন — ওই ফাইলে শুধু বাকি থাকা পিসগুলোই থাকবে, আর ডাউনলোড করলে স্টক থেকে কিছুই মুছবে না।</div>'+
+     '<button class="btn btn-blue" data-act="addstocklink" data-v="'+p.id+'">🔗 লিংক থেকে স্টক যোগ করুন (লিংক সেভ হয়ে থাকবে)</button>'+
+     '<button class="btn btn-green" data-act="downloadremaining" data-v="'+p.id+'">📥 বাকি থাকা স্টক শিট ডাউনলোড করুন (স্টক মুছবে না)</button>'+
+     '<div class="small" id="stock-link-msg"></div></div>';
+  h+='<div class="panel"><div style="font-weight:700">✍️ হাতে লিখে স্টক যোগ করুন</div>'+
+     '<label class="fl">প্রতি লাইনে এক পিস করে লিখুন</label>'+
+     '<textarea id="stock-manual" placeholder="প্রতি লাইনে একটা করে আইডি/অ্যাকাউন্ট লিখুন" style="min-height:110px"></textarea>'+
+     '<button class="btn btn-main" data-act="addstockmanual" data-v="'+p.id+'">➕ স্টক যোগ করুন</button></div>';
+  h+='<div class="panel"><div style="font-weight:700">🔵🔢 ম্যানুয়াল স্টক সংখ্যা বসান</div>'+
+     '<div class="small">এটা শিট পিসের বাইরে আলাদা ম্যানুয়াল ইনভেন্টরি। মোট স্টক = শিট পিস + এই সংখ্যা। শিটে যেই পিস রেখেছেন সেটা এখানে আবার বসালে ডাবল দেখাবে।</div>'+
+     '<label class="fl">স্টকে কত পিস আছে</label><input id="stock-manual-count" type="number" value="'+esc(Number(p.manualStock||0))+'">'+
+     '<div class="rowbtns"><button class="copybtn" data-act="setmanualstock" data-v="'+p.id+'">💾 সংখ্যা বসান</button>'+
+     '<button class="copybtn" data-act="addmanualstock" data-v="'+p.id+'">➕ এই সংখ্যা যোগ করুন</button></div>'+
+     '<label class="fl">🤝 সেলের ধরন</label><div class="small">এখন: <b>'+(p.mode==="manual"?"🟣🤝 ম্যানুয়ালি হাতে সেল":"🟢⚡ অটোমেটিক সেল")+'</b></div>'+
+     '<button class="btn btn-blue" data-act="togglesellmode" data-v="'+p.id+'">🟣🤝 ম্যানুয়ালি সেল চালু/বন্ধ</button></div>';
+h+='<div class="panel" style="border:1px solid rgba(239,68,68,.55)"><div style="font-weight:700">🔴📤 স্টক থেকে আউট করুন (আইডি বের করে নিন)</div>'+
+     '<div class="small" style="margin:5px 0">যত পিস চান স্টক থেকে বের করে নিতে পারবেন। আউট করা আইডিগুলো <b>গুগল শিট ফাইলে (.xlsx) ডাউনলোড</b> হবে, আর ওই আইডি স্টক থেকে <b>স্থায়ীভাবে মুছে যাবে — কাস্টমারের কাছে আর যাবে না</b>। সিরিয়াল অনুযায়ী উপর থেকে আউট হবে।</div>'+
+     '<label class="fl">কত পিস আউট করবেন</label>'+
+     '<input id="stock-remove-qty" type="number" inputmode="numeric" min="1" placeholder="যেমন: 100 (স্টকে '+sellSheetStock(p)+' পিস আছে)">'+
+     '<button class="btn btn-red" data-act="removestockqty" data-v="'+p.id+'">📤 এই পরিমাণ আউট করে শিট ফাইল ডাউনলোড করুন</button>'+
+     '<div class="rowbtns"><button class="copybtn" style="background:#ef4444;color:#fff" data-act="removestockselected" data-v="'+p.id+'">☑️ টিক দেওয়া পিস আউট করুন</button>'+
+     '<button class="copybtn" style="background:#ef4444;color:#fff" data-act="removestocksearch" data-v="'+p.id+'">🔎 সার্চে পাওয়া সব আউট করুন</button></div>'+
+     '<div class="small">নিচের লিস্টে পিসের পাশে টিক দিয়ে, অথবা সার্চ বক্সে লিখে খুঁজে, শুধু ওই আইডিগুলোই আউট করতে পারবেন।</div>'+
+     (S.lastRemovedStock&&S.lastRemovedStock.texts&&S.lastRemovedStock.texts.length
+       ?'<button class="btn btn-blue" data-act="redownloadremoved">📥 শেষ আউট করা '+S.lastRemovedStock.texts.length+' পিস আবার ডাউনলোড করুন</button>':"")+
+     '</div>';
+  /* বাকি পিসের তালিকা এখন উপরের স্টক শিট টেবিলেই দেখা যায় */
+  return h;
+}
+function filterStockPieces(q){
+  q=String(q||"").trim().toLowerCase(); var shown=0;
+  Array.prototype.forEach.call(document.querySelectorAll(".stockpiece"),function(row){
+    var hit=!q||(row.getAttribute("data-search")||"").indexOf(q)>=0;
+    row.style.display=hit?"":"none"; if(hit)shown++;
+  });
+  var c=document.getElementById("stock-search-count");
+  if(c) c.textContent=q?("খুঁজে পাওয়া গেছে "+shown+" পিস"):"";
+}
+function loadSellStockPieces(){
+  var pid=S.sellStockFor; if(!pid) return;
+  fsQuery(C.sellstock,"productId",pid).then(function(chunks){
+    chunks.sort(function(a,b){return String(a.createdAt||"").localeCompare(String(b.createdAt||""));});
+    var out=[];
+    chunks.forEach(function(ch){ (ch.pieces||[]).forEach(function(t,i){ out.push({chunkId:ch.id,index:i,text:t,enc:t}); }); });
+    var step=Promise.resolve();
+    out.forEach(function(pc){ step=step.then(function(){
+      return decryptPiece(pc.text).then(function(t){ pc.text=String(t); }); }); });
+    return step.then(function(){ if(S.sellStockFor===pid){ S.sellStockPieces=out; render(); } });
+  }).catch(function(e){ toast("স্টক লোড হয়নি: "+e.message); });
+}
+function saveSellProduct(){
+  var title=document.getElementById("sp-title").value.trim();
+  var priceFile=parseFloat(document.getElementById("sp-pricefile").value);
+  var plans=collectPlans("sp");
+  if(plans===null){ toast("প্ল্যানের নাম আর দাম বসান (স্টক বসালে সংখ্যা হতে হবে), না হলে ওই প্ল্যানটা মুছে দিন"); return; }
+  if(!title){ toast("নাম লিখুন"); return; }
+  if((!priceFile||priceFile<=0)&&plans.length) priceFile=Math.min.apply(null,plans.map(function(x){return x.price;}));
+  if(!priceFile||priceFile<=0){ toast("রেট বসান — এক পিস কত টাকা"); return; }
+  if(!S.sellCats.length){ toast("আগে একটা মূল ক্যাটাগরি যোগ করুন"); return; }
+  var id=S.sellEditId||uid2("sellprod");
+  var old=S.sellProducts.filter(function(x){return x.id===id;})[0]||{};
+  var minQty=parseInt(document.getElementById("sp-minqty").value,10);
+  var prod={ title:title, categoryId:document.getElementById("sp-cat").value,
+    desc:document.getElementById("sp-desc").value.trim(),
+    image:S.tmpImage||old.image||"", priceFile:priceFile, priceHost:0, plans:plans, buyerFields:collectBuyerFields("sp"),
+    mode:document.getElementById("sp-mode").value,
+    manualStock:Math.max(0,parseInt(document.getElementById("sp-manualstock").value,10)||0),
+    durationDays:Math.max(0,parseInt(document.getElementById("sp-days").value,10)||0),
+    minQty:(isNaN(minQty)||minQty<=0)?0:minQty,
+    active:document.getElementById("sp-active").checked,
+    stockCount:Number(old.stockCount||0),
+    importedFromSellBot:!!old.importedFromSellBot,
+    sellBotCatId:old.sellBotCatId||0,
+    sort:old.sort||(S.sellProducts.length+1) };
+  toast("⏳ সেভ হচ্ছে...");
+  fsPut(C.sellproducts,id,prod,Object.keys(prod))
+    .then(function(){ S.adminPage="products"; S.tmpImage=""; reloadAll("✅ সেভ হয়েছে"); })
+    .catch(function(e){ toast("সেভ হয়নি: "+errText(e)); });
+}
+function adminPayments(){
+  var h='<h2 class="sec">💳 পেমেন্ট নম্বর ও লোগো</h2>'+
+    '<div class="notice">প্রতিটা মাধ্যমের অবস্থা বাছুন: <b>🟢 চালু</b> = ডিপোজিট নেওয়া যাবে, '+
+    '<b>🟡 সাময়িক বন্ধ</b> = লোগো দেখা যাবে কিন্তু টিপ দিলে বন্ধের লেখা আসবে, '+
+    '<b>🔴 পার্মানেন্ট বন্ধ</b> = লোগোই ইউজার দেখতে পাবে না।</div>';
+  h+=S.payments.map(function(m){
+    var st=payState(m);
+    return '<div class="panel"><div style="display:flex;align-items:center;gap:11px"><div class="paylogo">'+
+      (m.logo?'<img src="'+m.logo+'">':esc((m.name||"?").slice(0,1)))+'</div><div style="font-weight:700;font-size:16px;flex:1">'+esc(m.name)+"</div></div>"+
+      '<label class="fl">অবস্থা</label><select id="pay-state-'+m.id+'">'+
+      '<option value="on"'+(st==="on"?" selected":"")+'>🟢 চালু — ডিপোজিট নেওয়া যাবে</option>'+
+      '<option value="tempoff"'+(st==="tempoff"?" selected":"")+'>🟡 সাময়িক বন্ধ — লোগো দেখা যাবে, টিপ দিলে বন্ধ লেখা আসবে</option>'+
+      '<option value="hidden"'+(st==="hidden"?" selected":"")+'>🔴 পার্মানেন্ট বন্ধ — লোগো দেখা যাবে না</option></select>'+
+      '<label class="fl">নম্বর / আইডি</label><input id="pay-num-'+m.id+'" value="'+esc(m.number||"")+'" placeholder="নম্বর লিখুন">'+
+      '<label class="fl">🟡 সাময়িক বন্ধ থাকলে ইউজার যে লেখা দেখবে</label>'+
+      '<textarea id="pay-closed-'+m.id+'" placeholder="খালি রাখলে সাধারণ বন্ধের লেখা দেখাবে">'+esc(m.closedText||"")+'</textarea>'+
+      '<label class="fl">লোগো (গ্যালারি থেকে)</label><input id="pay-logo-'+m.id+'" type="file" accept="image/*">'+
+      '<button class="btn btn-blue" data-act="savepay" data-v="'+m.id+'">💾 '+esc(m.name)+' সেভ করুন</button></div>';
+  }).join("");
+  return h;
+}
+function adminOrderCard(o,compact){
+    var detailOpen=!compact;
+    var extra="";
+    if(o.option==="host"){
+      var ul2=o.userLink||o.liveLink||"", al2=o.adminLink||"", dm2=o.deliveryMsg||"";
+      var ty2=orderType(o), needLink=deliveryNeedsLink(ty2);
+      var done2=(o.status==="done"||o.status==="delivered");
+      var rule= ty2==="bot" ? "🤖 টেলিগ্রাম বট ডেলিভারি: লিংক লাগবে না — শুধু নিচে মেসেজ লিখে ডেলিভারি/অ্যাপ্রুভ করুন। যেমন: আপনার বট এখন লাইভ/হোস্ট হয়ে আছে। মেসেজটা ক্রেতার হিস্ট্রিতে পৌঁছে যাবে।"
+              : ty2==="other" ? "🧰 টুলস/অন্যান্য ডেলিভারি: লিংক লাগবে না — শুধু নিচে মেসেজ লিখে ডেলিভারি/অ্যাপ্রুভ করুন। মেসেজটা ক্রেতার হিস্ট্রিতে পৌঁছে যাবে।"
+              : "🌐 ওয়েবসাইট / 📱 মিনি অ্যাপ ডেলিভারি: 👥 ইউজার লিংক অবশ্যই দিন, 🔐 অ্যাডমিন লিংক থাকলে দিন, চাইলে মেসেজও লিখতে পারেন।";
+      var ph= ty2==="bot" ? "যেমন: আপনার বট এখন লাইভ/হোস্ট হয়ে আছে, ব্যবহার করতে পারবেন।"
+            : ty2==="other" ? "যেমন: আপনার টুলস তৈরি/লাইভ হয়ে আছে, ব্যবহার করতে পারবেন।"
+            : "ক্রেতাকে কিছু জানাতে চাইলে এখানে লিখুন (না লিখলেও চলবে)";
+      extra='<div class="notice" style="margin-top:10px">'+rule+"</div>"+
+            '<label class="fl">📦 ডেলিভারির লেখা এখানে পেস্ট করুন '+(needLink?"(ইচ্ছা হলে লিখুন)":"* (এই লেখাটাই ক্রেতা দেখবে)")+'</label>'+
+            '<textarea id="live-msg-'+o.id+'" style="min-height:150px;font-size:16px" placeholder="'+esc(ph)+'">'+esc(dm2)+"</textarea>"+
+            '<label class="fl">👥 ইউজার লিংক (যেটা ক্রেতা তার ইউজারদের দেবে) '+(needLink?"*":"(ইচ্ছা হলে — না দিলেও চলবে)")+'</label>'+
+            '<input id="live-user-'+o.id+'" placeholder="https://..." value="'+esc(ul2)+'">'+
+            '<label class="fl">🔐 অ্যাডমিন লিংক (ক্রেতার নিজের কন্ট্রোলের লিংক, কাউকে দেবে না — না থাকলে খালি রাখুন)</label>'+
+            '<input id="live-admin-'+o.id+'" placeholder="https://..." value="'+esc(al2)+'">'+
+            '<button class="btn btn-green" data-act="savelive" data-v="'+o.id+'">'+
+            (done2?"✏️ ডেলিভারি আপডেট করুন":(needLink?"🚀 লাইভ লিংক পাঠান / ডেলিভারি করুন":"✅ ডেলিভারি / অ্যাপ্রুভ করুন"))+"</button>"+
+            (o.status==="pending-live"?'<button class="btn btn-red" data-act="hostreject" data-v="'+o.id+'">❌ বাতিল করুন (টাকা ফেরত যাবে)</button>':"");
+    }
+    var info="";
+    info+=buyerDetailsHtml(o);
+    if(o.buyerDocs&&o.buyerDocs.length) info+='<div class="panel" style="margin:8px 0"><b>📎 ক্রেতার ডকুমেন্ট</b>'+
+      o.buyerDocs.map(function(x){return '<div class="small">'+esc(x.label)+'</div><img class="shot" src="'+x.image+'">';}).join("")+"</div>";
+    if(o.kind==="sell"&&(o.option==="manual"||o.option==="manual-sell"||o.option==="instant")){
+      if(o.status==="pending-delivery"&&o.option==="manual"){
+        extra='<div class="notice" style="margin-top:10px">🤝 ম্যানুয়াল অর্ডার — ক্রেতা '+esc(o.qty||1)+' পিস কিনেছে, টাকা কেটে নেওয়া হয়েছে। '+
+          'যেটা খুশি দিন: টেক্সট লিখে দিন (ক্রেতা এক টিপে কপি করতে পারবে) অথবা গুগল শিট ফাইল দিন — বটের ইনবক্সে পৌঁছে যাবে।</div>'+
+          '<label class="fl">📦 ডেলিভারির লেখা এখানে পেস্ট করুন</label>'+
+          '<textarea id="sell-deliver-'+o.id+'" style="min-height:170px;font-size:16px" placeholder="এই একটা বক্সের ভিতরে ডেলিভারির লেখাটা পেস্ট করুন — প্রতি লাইনে এক পিস"></textarea>'+
+          '<label class="fl">📊 অথবা গুগল শিট ফাইল দিন (ইচ্ছা হলে, ফাইল ম্যানেজার থেকে)</label>'+
+          '<input id="sell-deliver-file-'+o.id+'" type="file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">'+
+          '<button class="btn btn-green" data-act="selldeliver" data-v="'+o.id+'">🟢🤝 পাঠান / ডেলিভারি দিন</button>'+
+          '<button class="btn btn-red" data-act="sellreject" data-v="'+o.id+'">❌ বাতিল করুন (টাকা ফেরত যাবে)</button>';
+      } else if(o.status==="pending-delivery"){
+        extra='<div class="notice" style="margin-top:10px">⏳ অটো ডেলিভারি তৈরি হচ্ছে, এক মিনিটের মধ্যে ক্রেতার বট ইনবক্সে যাবে।</div>';
+      } else if(o.status==="rejected"){
+        extra='<div class="notice" style="margin-top:10px">❌ বাতিল হয়েছে'+(o.deliveryMsg?" — কারণ: "+esc(o.deliveryMsg):"")+'। টাকা ফেরত দেওয়া হয়েছে।</div>';
+      } else {
+        extra='<div class="notice" style="margin-top:10px">✅ ডেলিভারি হয়ে গেছে ('+esc(o.qty||1)+' পিস)'+
+          (o.botSent?" — বটের ইনবক্সে পাঠানো হয়েছে।":"")+'</div>';
+      }
+    }
+    if(o.option==="instant"&&o.deliveryText){ var _dl=String(o.deliveryText).split("\n").filter(function(x){return x.trim();});
+      info+='<div class="panel" style="margin:8px 0"><b>⚡ ডেলিভারি দেওয়া হয়েছে ('+_dl.length+' পিস)</b><div class="small">লাইনে টিপ দিলেই কপি হবে 👇</div>'+
+      _dl.map(function(ln,i){ return '<div class="small" data-act="copy" data-v="'+esc(ln)+'" style="word-break:break-all;padding:7px 8px;margin-top:5px;border:1px solid rgba(255,255,255,.14);border-radius:9px;cursor:pointer">'+(i+1)+". "+esc(String(ln).split("\t").join(" | "))+"</div>"; }).join("")+"</div>"; }
+    var buyer=(S.users||[]).filter(function(u){return u.id===o.uid||(o.tgId&&String(u.tgId||"")===String(o.tgId));})[0]||{};
+    var bname=o.userName||buyer.name||"ক্রেতা", bid=o.tgId||buyer.tgId||o.uid||"";
+    var small='<div class="ordfile" data-act="openorder" data-v="'+o.id+'"><div class="ofic">'+(o.option==="host"?"🚀":o.kind==="sell"?"💎":"💻")+'</div>'+
+      '<div style="flex:1;min-width:0"><div class="oftt">'+esc(o.title)+(o.qty?" — "+esc(o.qty)+" পিস":"")+'</div>'+
+      '<div class="ofss">🗓 '+fmtDate(o.createdAt)+" • "+taka(o.price)+(o.planLabel?" • 🏷️ "+esc(o.planLabel):"")+" • "+reqTypeLabel(o)+'</div></div>'+
+      (buyer.photo?'<img class="ofava" src="'+esc(buyer.photo)+'">':"")+
+      '<div style="min-width:0"><div class="oftt">'+esc(bname)+'</div><div class="ofss">🆔 '+esc(bid)+'</div></div>'+
+      '<div class="ofic">'+(S.openOrderId===o.id?"▲":"▼")+'</div></div>';
+    var head='<div class="mini'+(compact?" oldcard":"")+'"><div class="tt">'+esc(o.title)+statusBadge(o.status)+
+      '<span class="badge b-pend">'+reqTypeLabel(o)+'</span></div>'+
+      '<div class="small">'+esc(bname)+" • 🆔 "+esc(bid)+" • "+(o.option==="host"?"হোস্টসহ লাইভ ("+PRODUCT_TYPES[orderType(o)]+")":o.kind==="sell"?("সেল প্রোডাক্ট"+(o.qty?" • "+o.qty+" পিস":"")+(o.option==="manual"?" • 🤝 ম্যানুয়াল":"")):"কোডিং ফাইল")+" • "+taka(o.price)+" • "+fmtDate(o.createdAt)+"</div>";
+    var del=isPendingOrder(o)?"":'<button class="delbtn" data-act="admindel" data-v="ord:'+o.id+'">🗑 মুছুন</button>';
+    if(isPendingOrder(o)){
+      if(S.openOrderId!==o.id) return small;
+      return small+'<div class="mini">'+info+extra+"</div>";
+    }
+    if(detailOpen) return head+info+extra+del+"</div>";
+    return head+'<details><summary>▼ বিস্তারিত / ডেলিভারি এডিট</summary>'+info+extra+"</details>"+del+"</div>";
+}
+function adminOrders(){
+  var pend=S.orders.filter(function(o){return isPendingOrder(o);})
+    .sort(function(a,b){return String(a.createdAt||"").localeCompare(String(b.createdAt||""));});
+  var pendManual=pend.filter(function(o){return o.kind==="sell"&&o.option==="manual";}).length;
+  var pendHost=pend.filter(function(o){return o.option==="host";}).length;
+  var pendAuto=pend.length-pendManual-pendHost;
+  var doneOrders=S.orders.filter(function(o){return !isPendingOrder(o);});
+  var doneDeps=S.deposits.filter(function(d){return d.status!=="pending";});
+  var sum=function(l){return l.reduce(function(x,o){return x+Number(o.price||0);},0);};
+  var h='<h2 class="sec">🧾 অর্ডার ও হিস্ট্রি (সব এক জায়গায়)</h2>';
+  h+='<div class="stats"><div class="stat"><div class="v">'+taka(sum(doneOrders))+'</div><div class="l">✅ সম্পন্ন বিক্রি • '+doneOrders.length+'টি</div></div>'+
+     '<div class="stat"><div class="v">'+pend.length+'টি</div><div class="l">⏳ পেন্ডিং অর্ডার</div></div></div>';
+  h+='<h2 class="sec">⏳ সব পেন্ডিং রিকোয়েস্ট — এক জায়গায় ('+pend.length+'টি)</h2>';
+  h+='<div class="notice">ছোট কার্ডে টিপ দিলেই ওই অর্ডারের পেজ খুলবে — হোস্টের হলে লিংক, অ্যাকাউন্ট হলে টেক্সট অথবা শিট ফাইল দিয়ে ওখান থেকেই কনফার্ম/ডেলিভারি দিন। '+
+     '🤝 ম্যানুয়াল: '+pendManual+'টি • 🚀 হোস্টসহ লাইভ: '+pendHost+'টি'+(pendAuto?' • ⚡ অটো ডেলিভারি: '+pendAuto+'টি':'')+
+     '। প্রতিটা কার্ডেই ডেলিভারি / বাতিল (টাকা ফেরত) বাটন আছে।</div>';
+  h+= pend.length? pend.map(function(o){return adminOrderCard(o,false);}).join("")
+                  : '<div class="empty">কোনো পেন্ডিং অর্ডার নেই।</div>';
+  var old=[];
+  doneDeps.forEach(function(d){ old.push({at:d.createdAt,html:depRow(d,false,true)}); });
+  doneOrders.forEach(function(o){ old.push({at:o.createdAt,html:adminOrderCard(o,true)}); });
+  old.sort(function(a,b){return String(b.at).localeCompare(String(a.at));});
+  h+='<button class="oldhistbtn btn-blue" data-act="toggleadminoldhist">📁 পুরাতন হিস্ট্রি ('+old.length+'টি) '+(S.showAdminOldHist?'▲':'▼')+'</button>';
+  if(S.showAdminOldHist){
+    if(old.length)
+      h+='<button class="btn btn-red" data-act="admindelall">🗑 পুরাতন হিস্ট্রি সব ডিলিট করুন</button>'+
+         '<div class="small" style="margin:-4px 2px 12px">শুধু পুরাতন হিস্ট্রি মুছবে — চলমান/পেন্ডিং কখনোই ডিলিট হবে না। ব্যালেন্স বদলাবে না।</div>';
+    h+= old.length? old.map(function(i){return i.html;}).join("")
+                   : '<div class="empty">পুরাতন হিস্ট্রি খালি।</div>';
+  }
+  return h;
+}
+function visibleUsers(){ return S.users.filter(function(u){return !u.mergedInto;})
+  .sort(function(a,b){return String(b.lastSeen||b.createdAt||"").localeCompare(String(a.lastSeen||a.createdAt||""));}); }
+function userUids(u){
+  var ids=[u.id];
+  S.users.forEach(function(x){ if(x.mergedInto===u.id) ids.push(x.id); });
+  return ids;
+}
+function userDeposits(u){ var ids=userUids(u);
+  return S.deposits.filter(function(d){return ids.indexOf(d.uid)>-1;}); }
+function userOrders(u){ var ids=userUids(u);
+  return S.orders.filter(function(o){return ids.indexOf(o.uid)>-1;}); }
+function userStats(u){
+  var deps=userDeposits(u), ords=userOrders(u);
+  var ap=deps.filter(function(d){return d.status==="approved";});
+  return { depCount:deps.length, depApprovedCount:ap.length,
+    depApprovedTotal:ap.reduce(function(x,d){return x+Number(d.amount||0);},0),
+    depPending:deps.filter(function(d){return d.status==="pending";}).length,
+    depRejected:deps.filter(function(d){return d.status==="rejected";}).length,
+    orderCount:ords.length,
+    orderTotal:ords.reduce(function(x,o){return x+Number(o.price||0);},0) };
+}
+function userAva(u,sz){
+  return u.photo?'<img src="'+esc(u.photo)+'" style="width:'+sz+'px;height:'+sz+'px;border-radius:50%;object-fit:cover;flex:none;border:2px solid rgba(255,45,45,.8)">'
+    :'<span style="width:'+sz+'px;height:'+sz+'px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#7c3aed,#2563eb);font-size:'+Math.round(sz/2)+'px;font-weight:700;color:#fff">'+esc(((u.name||"ই").trim()[0]||"ই"))+'</span>';
+}
+function adminUsers(){
+  var vu=visibleUsers();
+  var totBal=vu.reduce(function(x,u){return x+Number(u.balance||0);},0);
+  var h='<h2 class="sec">👥 সব ইউজার ('+vu.length+' জন)</h2>';
+  h+='<div class="stats"><div class="stat"><div class="v">'+vu.length+' জন</div><div class="l">মোট ইউজার</div></div>'+
+     '<div class="stat"><div class="v">'+taka(totBal)+'</div><div class="l">সবার মোট ব্যালেন্স</div></div></div>';
+  h+='<div class="notice">সব ইউজার এখানেই এক জায়গায় — মোট <b>'+vu.length+' জন</b>। কোনো ইউজারে টিপ দিলে তার প্রোফাইল, ব্যালেন্স যোগ/বিয়োগ, ব্লক/আনব্লক, মেসেজ আর সব হিস্ট্রি একসঙ্গে খুলবে।</div>';
+  h+='<input id="user-search" placeholder="🔍 আইডি নম্বর / নাম / ইউজারনেম দিয়ে সার্চ করুন" oninput="filterUsers(this.value)"><div style="height:10px"></div><div id="user-list">';
+  h+=userRows(vu)+"</div>";
+  return h;
+}
+function userRows(list){
+  if(!list.length) return '<div class="empty">ইউজার পাওয়া যায়নি।</div>';
+  return list.map(function(u){
+    var st=userStats(u);
+    return '<div class="listrow" data-act="userdetail" data-v="'+u.id+'">'+userAva(u,46)+
+      '<div class="grow"><div class="tt" style="display:flex;align-items:center;gap:5px">'+esc(u.name||"ইউজার")+((u.tgId||u.photo)?vbadge():"")+
+      (u.banned?' <span class="badge b-rej">ব্লক</span>':"")+'</div><div class="ss">'+
+      (u.username?"@"+esc(u.username)+" • ":"")+(u.tgId?"আইডি: "+esc(u.tgId):"গেস্ট ইউজার")+'</div>'+
+      '<div class="ss">ব্যালেন্স: <b style="color:#ffd76a">'+taka(u.balance)+'</b> • ডিপোজিট '+taka(st.depApprovedTotal)+' ('+st.depApprovedCount+' বার) • কেনাকাটা '+st.orderCount+' বার</div></div>'+
+      '<div style="font-size:20px;color:#ffd76a">›</div></div>';
+  }).join("");
+}
+function filterUsers(q){
+  q=String(q||"").trim().toLowerCase().replace(/^@/,"");
+  var list=visibleUsers().filter(function(u){ return !q||
+    String(u.tgId||"").indexOf(q)>-1||String(u.id||"").toLowerCase().indexOf(q)>-1||
+    String(u.name||"").toLowerCase().indexOf(q)>-1||
+    String(u.username||"").toLowerCase().replace(/^@/,"").indexOf(q)>-1; });
+  document.getElementById("user-list").innerHTML=userRows(list);
+}
+function composerHtml(prefix,title){
+  return '<div class="panel"><div style="font-weight:700;font-size:15.5px">'+title+'</div>'+
+    '<label class="fl">কী পাঠাবেন?</label><select id="'+prefix+'-type">'+
+    '<option value="text">✉️ লেখা (SMS)</option><option value="photo">🖼 ফটো</option><option value="voice">🎙 ভয়েস / অডিও</option></select>'+
+    '<label class="fl">লেখা (ফটো/ভয়েসের সঙ্গে ক্যাপশন হিসেবেও যাবে)</label><textarea id="'+prefix+'-text" placeholder="মেসেজ লিখুন"></textarea>'+
+    '<label class="fl">🖼 ফটো (ফটো পাঠালে গ্যালারি থেকে বাছুন)</label><input id="'+prefix+'-photo" type="file" accept="image/*">'+
+    '<label class="fl">🎙 ভয়েস / অডিও ফাইল (ভয়েস পাঠালে ফাইল বাছুন)</label><input id="'+prefix+'-voice" type="file" accept="audio/*,.ogg,.mp3,.m4a,.wav">'+
+    '<div class="small" style="margin-top:5px">মেসেজটা বটের ইনবক্সে যাবে। ফাইল সর্বোচ্চ ১০MB।</div></div>';
+}
+function msgStatusHtml(m){
+  var st=m.status==="done"?'<span class="badge b-ok">✅ পাঠানো শেষ</span>'
+       :m.status==="sending"?'<span class="badge b-pend">⏳ পাঠানো হচ্ছে...</span>'
+       :m.status==="failed"?'<span class="badge b-rej">❌ ব্যর্থ</span>'
+       :'<span class="badge b-pend">⏳ অপেক্ষায় আছে</span>';
+  var kind=m.kind==="broadcast"?"📣 সবার কাছে":"✉️ একজনকে";
+  var ty=m.type==="photo"?"🖼 ফটো":m.type==="voice"?"🎙 ভয়েস":"✉️ লেখা";
+  return '<div class="mini"><div class="tt">'+kind+" • "+ty+st+'</div>'+
+    '<div class="small">'+esc(String(m.text||m.caption||"").slice(0,120))+'</div>'+
+    '<div class="small">✅ সফল: '+(m.sent||0)+' জন • ❌ ব্যর্থ: '+(m.failed||0)+' জন'+
+    (m.total?' • মোট: '+m.total+' জন':"")+' • '+fmtDate(m.createdAt)+
+    (m.error?' • '+esc(m.error):"")+'</div></div>';
+}
+function adminUserDetail(){
+  var u=S.users.filter(function(x){return x.id===S.adminUserId;})[0];
+  if(!u) return '<div class="empty">ইউজার পাওয়া যায়নি।</div>';
+  var st=userStats(u), deps=userDeposits(u), ords=userOrders(u);
+  var h='<h2 class="sec">👤 ইউজারের প্রোফাইল ও হিস্ট্রি</h2>';
+  h+='<div class="idcard" style="cursor:default"><div class="idava">'+userAva(u,48)+'</div>'+
+     '<div class="idbody"><div class="idname">'+esc(u.name||"ইউজার")+((u.tgId||u.photo)?vbadge():"")+
+     (u.banned?' <span class="badge b-rej">ব্লক করা</span>':"")+'</div><div class="idmeta">'+
+     (u.tgId?'<span class="chip">🆔 আইডি: '+esc(u.tgId)+'</span>':"")+
+     (u.username?'<span class="chip">@'+esc(u.username)+'</span>':"")+
+     ((u.tgId||u.photo)?'<span class="idver">'+vbadge()+' ভেরিফাইড অ্যাকাউন্ট</span>':"")+'</div></div></div>';
+  h+='<div class="stats">'+
+     '<div class="stat"><div class="v">'+taka(u.balance)+'</div><div class="l">👛 এখনকার ব্যালেন্স</div></div>'+
+     '<div class="stat"><div class="v">'+taka(st.depApprovedTotal)+'</div><div class="l">💰 মোট ডিপোজিট • '+st.depApprovedCount+' বার অ্যাপ্রুভ</div></div>'+
+     '<div class="stat"><div class="v">'+st.orderCount+' বার</div><div class="l">🛒 কেনাকাটা • মোট '+taka(st.orderTotal)+'</div></div>'+
+     '<div class="stat"><div class="v">'+st.depPending+' / '+st.depRejected+'</div><div class="l">⏳ পেন্ডিং / ❌ রিজেক্ট ডিপোজিট</div></div></div>';
+  h+='<div class="small" style="margin:0 2px 10px">'+
+     (u.createdAt?'যোগ দিয়েছেন: '+fmtDate(u.createdAt):"")+
+     (u.lastSeen?' • শেষ এসেছেন: '+fmtDate(u.lastSeen):"")+'</div>';
+  h+='<div class="panel"><div style="font-weight:700;font-size:15.5px">👛 ব্যালেন্স যোগ / বিয়োগ</div>'+
+     '<div class="rowbtns"><input id="bal-'+u.id+'" type="number" placeholder="টাকার পরিমাণ" style="flex:1">'+
+     '<button class="btn btn-green" style="flex:1" data-act="baladd" data-v="'+u.id+'">➕ যোগ করুন</button>'+
+     '<button class="btn btn-red" style="flex:1" data-act="balsub" data-v="'+u.id+'">➖ কেটে নিন</button></div>'+
+     '<button class="btn '+(u.banned?"btn-green":"btn-red")+'" data-act="toggleban" data-v="'+u.id+'">'+
+     (u.banned?"✅ আনব্লক করুন":"🚫 ব্লক করুন")+'</button></div>';
+  if(u.tgId) h+=composerHtml("dm","✉️ এই ইউজারকে বটের ইনবক্সে মেসেজ পাঠান")+
+     '<button class="btn btn-blue" data-act="senddirect" data-v="'+u.id+'">📨 মেসেজ পাঠান</button>';
+  else h+='<div class="notice">এই ইউজার বট দিয়ে ঢোকেনি, তাই বটের ইনবক্সে মেসেজ পাঠানো যাবে না।</div>';
+  var myMsgs=(S.broadcasts||[]).filter(function(m){return m.kind==="direct"&&m.targetUid===u.id;}).slice(0,5);
+  if(myMsgs.length) h+='<h2 class="sec">📨 পাঠানো মেসেজ</h2>'+myMsgs.map(msgStatusHtml).join("");
+  h+='<button class="btn btn-blue" data-act="histuser" data-v="'+u.id+'">🔎 সব হিস্ট্রি প্রোডাক্টসহ দেখুন (কপি/ফাইল)</button>';
+  var allHist=[];
+  deps.forEach(function(d){ allHist.push({at:d.createdAt,html:depRow(d,false,false)}); });
+  ords.forEach(function(o){ allHist.push({at:o.createdAt,html:adminOrderCard(o,true)}); });
+  allHist.sort(function(a,b){return String(b.at).localeCompare(String(a.at));});
+  h+='<h2 class="sec">🧾 সব হিস্ট্রি এক জায়গায় — ডিপোজিট + কেনাকাটা ('+allHist.length+'টি)</h2>';
+  h+= allHist.length? allHist.map(function(i){return i.html;}).join("")
+                     : '<div class="empty">এখনো কোনো হিস্ট্রি নেই।</div>';
+  return h;
+}
+/* 🔎 ইউজার হিস্ট্রি (আইডি দিয়ে): সব ধরনের হিস্ট্রি এক জায়গায় —
+   ডিপোজিট + সব কেনাকাটা + ডেলিভারি দেওয়া প্রোডাক্টসহ (কপি/ফাইল)।
+   প্রোডাক্টগুলো অর্ডারের ভিতরেই জমা থাকে, তাই পরে আইডি দিলেই বের হয়। */
+function histOrders(u){
+  var ids=u&&u.id?userUids(u):[];
+  return S.orders.filter(function(o){
+    return ids.indexOf(o.uid)>-1||(u&&u.tgId&&String(o.tgId||"")===String(u.tgId)); })
+    .sort(function(a,b){return String(b.createdAt||"").localeCompare(String(a.createdAt||""));});
+}
+function histDeposits(u){
+  var ids=u&&u.id?userUids(u):[];
+  return S.deposits.filter(function(d){
+    return ids.indexOf(d.uid)>-1||(u&&u.tgId&&String(d.tgId||"")===String(u.tgId)); })
+    .sort(function(a,b){return String(b.createdAt||"").localeCompare(String(a.createdAt||""));});
+}
+function histFind(q){
+  q=String(q||"").trim().toLowerCase().replace(/^@/,"");
+  if(!q) return [];
+  return visibleUsers().filter(function(u){
+    return String(u.tgId||"")===q||String(u.tgId||"").indexOf(q)>-1||
+      String(u.id||"").toLowerCase()===q||
+      String(u.username||"").toLowerCase().replace(/^@/,"")===q||
+      String(u.name||"").toLowerCase().indexOf(q)>-1; });
+}
+function histUser(){
+  if(S.histUserId){
+    var u=S.users.filter(function(x){return x.id===S.histUserId;})[0];
+    if(u) return u;
+  }
+  var q=String(S.histQuery||"").trim();
+  if(!q) return null;
+  var found=histFind(q);
+  if(found.length===1) return found[0];
+  if(found.length>1) return null;
+  /* ইউজার লিস্টে না থাকলেও অর্ডার/ডিপোজিটে আইডি থাকলে হিস্ট্রি দেখাও */
+  var ords=S.orders.filter(function(o){return String(o.tgId||"")===q;});
+  var deps=S.deposits.filter(function(d){return String(d.tgId||"")===q;});
+  if(ords.length||deps.length)
+    return {id:"tg_"+q,tgId:q,name:(ords[0]&&ords[0].userName)||(deps[0]&&deps[0].userName)||"ইউজার",balance:0};
+  return null;
+}
+function loadHistProducts(u){
+  if(!u) return;
+  S.histProducts=S.histProducts||{};
+  var jobs=[];
+  histOrders(u).forEach(function(o){
+    if(o.deliveryItemsEnc&&o.deliveryItemsEnc.length&&!S.histProducts[o.id]){
+      jobs.push(Promise.all(o.deliveryItemsEnc.map(function(e){return decryptPiece(e);}))
+        .then(function(lines){ S.histProducts[o.id]=lines; }));
+    }
+  });
+  if(jobs.length) Promise.all(jobs).then(function(){ render(); });
+}
+function histOrderLines(o){
+  if(S.histProducts&&S.histProducts[o.id]) return S.histProducts[o.id];
+  if(o.deliveryItems&&o.deliveryItems.length) return o.deliveryItems;
+  if(o.deliveryText) return String(o.deliveryText).split("\n").filter(function(x){return x.trim();});
+  return [];
+}
+function histOrderCard(o){
+  var h='<div class="mini"><div class="tt">'+esc(o.title||"প্রোডাক্ট")+
+    (o.qty?" — "+esc(o.qty)+" পিস":"")+statusBadge(o.status)+
+    '<span class="badge b-pend">'+reqTypeLabel(o)+'</span></div>'+
+    '<div class="small">🗓 '+fmtDate(o.createdAt)+" • মোট "+taka(o.price)+
+    (o.planLabel?" • 🏷️ "+esc(o.planLabel):"")+
+    (o.unitPrice&&o.qty>1?" • প্রতি পিস "+taka(o.unitPrice):"")+
+    (o.deliveredAt?" • ডেলিভারি: "+fmtDate(o.deliveredAt):"")+'</div>';
+  h+=buyerDetailsHtml(o);
+  var lines=histOrderLines(o);
+  if(lines.length){
+    h+='<div class="panel" style="margin:8px 0"><b>📦 ডেলিভারি দেওয়া প্রোডাক্ট ('+lines.length+' পিস)</b>'+
+       '<div class="small">লাইনে টিপ দিলেই কপি হবে 👇</div>'+
+       lines.map(function(ln,i){
+         return '<div class="small" data-act="copy" data-v="'+esc(ln)+
+           '" style="word-break:break-all;padding:7px 8px;margin-top:5px;border:1px solid rgba(255,255,255,.14);border-radius:9px;cursor:pointer">'+
+           (i+1)+". "+esc(String(ln).split("\t").join(" | "))+"</div>"; }).join("")+
+       '<button class="btn btn-blue" data-act="histcopyorder" data-v="'+o.id+'">📋 এই অর্ডারের সব প্রোডাক্ট কপি করুন</button></div>';
+  } else if(o.deliveryItemsEnc&&o.deliveryItemsEnc.length){
+    h+='<div class="notice">⏳ প্রোডাক্টগুলো খোলা হচ্ছে...</div>';
+  }
+  if(o.deliveryFileId)
+    h+='<button class="btn btn-green" data-act="download" data-v="'+esc(o.deliveryFileId)+'">📊 ডেলিভারি শিট ফাইল ডাউনলোড করুন</button>';
+  if(o.option==="file"&&o.productId&&(o.status==="delivered"||o.status==="done"))
+    h+='<button class="btn btn-green" data-act="download" data-v="'+esc(o.productId)+'">💻 কোডিং ফাইল ডাউনলোড করুন</button>';
+  if(o.option==="host"){
+    var hl=[];
+    if(o.userLink||o.liveLink) hl.push(["👥 ইউজার লিংক",o.userLink||o.liveLink]);
+    if(o.adminLink) hl.push(["🔐 অ্যাডমিন লিংক",o.adminLink]);
+    if(o.deliveryMsg) hl.push(["✉️ ডেলিভারি মেসেজ",o.deliveryMsg]);
+    if(hl.length) h+='<div class="panel" style="margin:8px 0"><b>🚀 ডেলিভারি দেওয়া লিংক/মেসেজ</b>'+
+      hl.map(function(x){return '<div class="small" data-act="copy" data-v="'+esc(x[1])+
+        '" style="word-break:break-all;padding:7px 8px;margin-top:5px;border:1px solid rgba(255,255,255,.14);border-radius:9px;cursor:pointer">'+
+        x[0]+": "+esc(x[1])+"</div>";}).join("")+"</div>";
+  }
+  if(isPendingOrder(o)) h+='<div class="notice">⏳ এখনো ডেলিভারি হয়নি — পেন্ডিং আছে।</div>';
+  if(o.status==="rejected"&&o.deliveryMsg)
+    h+='<div class="notice">❌ বাতিল হয়েছে — কারণ: '+esc(o.deliveryMsg)+'</div>';
+  return h+"</div>";
+}
+function adminUserHistory(){
+  var h='<h2 class="sec">🔎 ইউজার হিস্ট্রি (আইডি দিয়ে)</h2>'+
+    '<div class="notice">ইউজারের <b>টেলিগ্রাম আইডি নম্বর</b> দিয়ে খুঁজুন — তার সব হিস্ট্রি এক জায়গায় আসবে: '+
+    '💰 সব ডিপোজিট, 🛒 সব ধরনের প্রোডাক্ট কেনা, আর 📦 ডেলিভারি দেওয়া প্রোডাক্টগুলোও। '+
+    'প্রোডাক্ট লাইনে টিপ দিলে কপি হবে, পুরো হিস্ট্রি ফাইলেও ডাউনলোড করতে পারবেন।</div>'+
+    '<input id="hist-q" type="text" inputmode="numeric" placeholder="🆔 ইউজারের আইডি নম্বর লিখুন" value="'+esc(S.histQuery||"")+'">'+
+    '<button class="btn btn-main" data-act="histsearch">🔎 হিস্ট্রি বের করুন</button>';
+  var q=String(S.histQuery||"").trim();
+  if(!q&&!S.histUserId) return h;
+  var found=q?histFind(q):[];
+  var u=histUser();
+  if(!u){
+    if(found.length>1){
+      h+='<h2 class="sec">কোন ইউজার? টিপ দিন ('+found.length+' জন মিলেছে)</h2>'+found.map(function(x){
+        return '<div class="listrow" data-act="histuser" data-v="'+x.id+'">'+userAva(x,46)+
+          '<div class="grow"><div class="tt">'+esc(x.name||"ইউজার")+'</div>'+
+          '<div class="ss">'+(x.username?"@"+esc(x.username)+" • ":"")+"আইডি: "+esc(x.tgId||"-")+
+          " • ব্যালেন্স: "+taka(x.balance)+'</div></div><div style="font-size:20px;color:#ffd76a">›</div></div>';
+      }).join("");
+    } else {
+      h+='<div class="empty">এই আইডি নম্বরে কোনো ইউজার বা হিস্ট্রি পাওয়া যায়নি ভাই। আইডি নম্বরটা ঠিক আছে কিনা দেখুন।</div>';
+    }
+    return h;
+  }
+  var deps=histDeposits(u), ords=histOrders(u);
+  var ap=deps.filter(function(d){return d.status==="approved";});
+  var depTot=ap.reduce(function(x,d){return x+Number(d.amount||0);},0);
+  var ordTot=ords.reduce(function(x,o){return x+Number(o.price||0);},0);
+  h+='<div class="idcard" style="cursor:default"><div class="idava">'+userAva(u,48)+'</div>'+
+     '<div class="idbody"><div class="idname">'+esc(u.name||"ইউজার")+((u.tgId||u.photo)?vbadge():"")+'</div>'+
+     '<div class="idmeta">'+(u.tgId?'<span class="chip">🆔 আইডি: '+esc(u.tgId)+'</span>':"")+
+     (u.username?'<span class="chip">@'+esc(u.username)+'</span>':"")+'</div></div></div>';
+  h+='<div class="stats">'+
+     '<div class="stat"><div class="v">'+taka(u.balance)+'</div><div class="l">👛 এখনকার ব্যালেন্স</div></div>'+
+     '<div class="stat"><div class="v">'+taka(depTot)+'</div><div class="l">💰 মোট ডিপোজিট • '+ap.length+' বার অ্যাপ্রুভ</div></div>'+
+     '<div class="stat"><div class="v">'+ords.length+' বার</div><div class="l">🛒 কেনাকাটা • মোট '+taka(ordTot)+'</div></div>'+
+     '<div class="stat"><div class="v">'+deps.length+'টি</div><div class="l">💰 সব ডিপোজিট রিকোয়েস্ট</div></div></div>';
+  h+='<button class="btn btn-blue" data-act="histcopyall">📋 সব প্রোডাক্ট একসঙ্গে কপি করুন</button>'+
+     '<button class="btn btn-green" data-act="histfile">📊 পুরো হিস্ট্রি ফাইলে ডাউনলোড করুন</button>';
+  h+='<h2 class="sec">🛒 সব কেনাকাটা — সব ধরনের প্রোডাক্ট ('+ords.length+'টি)</h2>';
+  h+= ords.length? ords.map(histOrderCard).join("")
+                   : '<div class="empty">এই ইউজার এখনো কিছু কেনেনি।</div>';
+  h+='<h2 class="sec">💰 সব ডিপোজিট হিস্ট্রি ('+deps.length+'টি)</h2>';
+  h+= deps.length? deps.map(function(d){return depRow(d,false,false);}).join("")
+                   : '<div class="empty">এই ইউজারের কোনো ডিপোজিট নেই।</div>';
+  return h;
+}
+function histAllProductsText(u){
+  var out=[];
+  histOrders(u).forEach(function(o){
+    var lines=histOrderLines(o);
+    var head=(o.title||"প্রোডাক্ট")+(o.qty?" — "+o.qty+" পিস":"")+" • "+taka(o.price)+" • "+fmtDate(o.createdAt);
+    if(lines.length) out.push(head+"\n"+lines.join("\n"));
+    else if(o.option==="host"&&(o.userLink||o.liveLink||o.adminLink||o.deliveryMsg))
+      out.push(head+"\n"+[o.userLink||o.liveLink,o.adminLink,o.deliveryMsg].filter(Boolean).join("\n"));
+    else if(o.deliveryFileId) out.push(head+"\n(ডেলিভারি শিট ফাইলে দেওয়া হয়েছে)");
+  });
+  return out.join("\n\n");
+}
+function downloadUserHistoryFile(u){
+  var rows=[["ইউজার হিস্ট্রি"], ["নাম",u.name||""], ["টেলিগ্রাম আইডি",String(u.tgId||"")],
+            ["ইউজারনেম",u.username?"@"+u.username:""], ["এখনকার ব্যালেন্স",Number(u.balance||0)], [],
+            ["🛒 সব কেনাকাটা — সব ধরনের প্রোডাক্ট"],
+            ["তারিখ","প্রোডাক্ট","ধরন","পিস","দাম (টাকা)","অবস্থা","ডেলিভারি দেওয়া প্রোডাক্ট"]];
+  histOrders(u).forEach(function(o){
+    var lines=histOrderLines(o);
+    var prod=lines.join("\n")||
+      [o.userLink||o.liveLink,o.adminLink,o.deliveryMsg].filter(Boolean).join("\n")||
+      (o.deliveryFileId?"(ডেলিভারি শিট ফাইলে দেওয়া হয়েছে)":"");
+    rows.push([fmtDate(o.createdAt),o.title||"",reqTypeLabel(o),Number(o.qty||0)||"",
+               Number(o.price||0),o.status||"",prod]);
+  });
+  rows.push([],["💰 সব ডিপোজিট হিস্ট্রি"],["তারিখ","মাধ্যম","পরিমাণ (টাকা)","TrxID","অবস্থা"]);
+  histDeposits(u).forEach(function(d){
+    rows.push([fmtDate(d.createdAt),methodName(d.method),Number(d.amount||0),d.txn||"",d.status||""]);
+  });
+  var a=document.createElement("a");
+  a.href=URL.createObjectURL(makeXlsxBlob(rows));
+  a.download="user-"+(u.tgId||u.id)+"-history.xlsx";
+  document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },2000);
+  toast("📊 হিস্ট্রি ফাইল ডাউনলোড হচ্ছে");
+}
+function adminDepHisab(){
+  var ap=S.deposits.filter(function(d){return d.status==="approved";});
+  var pe=S.deposits.filter(function(d){return d.status==="pending";});
+  var rj=S.deposits.filter(function(d){return d.status==="rejected";});
+  var sum=function(l){return l.reduce(function(x,d){return x+Number(d.amount||0);},0);};
+  var h='<h2 class="sec">📊 ডিপোজিটের হিসাব</h2><div class="stats">'+
+    '<div class="stat"><div class="v">'+taka(sum(ap))+'</div><div class="l">✅ অ্যাপ্রুভ মোট • '+ap.length+'টি</div></div>'+
+    '<div class="stat"><div class="v">'+taka(sum(pe))+'</div><div class="l">⏳ পেন্ডিং • '+pe.length+'টি</div></div>'+
+    '<div class="stat"><div class="v">'+taka(sum(rj))+'</div><div class="l">❌ রিজেক্ট • '+rj.length+'টি</div></div>'+
+    '<div class="stat"><div class="v">'+S.deposits.length+'টি</div><div class="l">💰 সব ডিপোজিট রিকোয়েস্ট</div></div></div>';
+  h+= S.deposits.length? S.deposits.map(function(d){return depRow(d,false,false);}).join("")
+                        : '<div class="empty">কোনো ডিপোজিট নেই।</div>';
+  return h;
+}
+function adminOrdHisab(){
+  var done=S.orders.filter(function(o){return !isPendingOrder(o);});
+  var pe=S.orders.filter(function(o){return isPendingOrder(o);});
+  var sum=function(l){return l.reduce(function(x,o){return x+Number(o.price||0);},0);};
+  var h='<h2 class="sec">🛒 কেনাকাটার হিসাব</h2><div class="stats">'+
+    '<div class="stat"><div class="v">'+taka(sum(done))+'</div><div class="l">✅ সম্পন্ন বিক্রি • '+done.length+'টি</div></div>'+
+    '<div class="stat"><div class="v">'+taka(sum(pe))+'</div><div class="l">⏳ পেন্ডিং অর্ডার • '+pe.length+'টি</div></div>'+
+    '<div class="stat"><div class="v">'+S.orders.length+'টি</div><div class="l">🧾 মোট অর্ডার</div></div>'+
+    '<div class="stat"><div class="v">'+taka(sum(S.orders))+'</div><div class="l">💰 মোট বিক্রির টাকা</div></div></div>';
+  h+= S.orders.length? S.orders.map(function(o){return adminOrderCard(o,true);}).join("")
+                      : '<div class="empty">কোনো অর্ডার নেই।</div>';
+  return h;
+}
+function adminBalHisab(){
+  var vu=visibleUsers().slice().sort(function(a,b){return Number(b.balance||0)-Number(a.balance||0);});
+  var tot=vu.reduce(function(x,u){return x+Number(u.balance||0);},0);
+  var h='<h2 class="sec">👛 ব্যালেন্সের হিসাব</h2><div class="stats">'+
+    '<div class="stat"><div class="v">'+taka(tot)+'</div><div class="l">সবার মোট ব্যালেন্স</div></div>'+
+    '<div class="stat"><div class="v">'+vu.length+' জন</div><div class="l">মোট ইউজার</div></div></div>';
+  h+='<div class="small" style="margin:0 2px 8px">বেশি ব্যালেন্স আগে। কারো প্রোফাইলে টিপ দিলে যোগ/বিয়োগ করতে পারবেন।</div>';
+  h+=userRows(vu);
+  return h;
+}
+function broadcastRecipients(){
+  return visibleUsers().filter(function(u){return u.tgId&&!u.banned;});
+}
+function adminBroadcast(){
+  var rc=broadcastRecipients();
+  var h='<h2 class="sec">📣 সবার কাছে মেসেজ</h2>';
+  h+='<div class="notice">একসঙ্গে <b>'+rc.length+' জন</b> ইউজারের বটের ইনবক্সে মেসেজ যাবে (বট দিয়ে ঢোকা ইউজার, ব্লক করা বাদে)। লেখা, ফটো বা ভয়েস — যেটা বাছবেন সেটাই যাবে।</div>';
+  h+=composerHtml("bc","📣 সবাইকে পাঠান");
+  h+='<button class="btn btn-main" data-act="sendbroadcast">📣 সবার কাছে পাঠান ('+rc.length+' জন)</button>';
+  h+='<button class="btn btn-ghost" data-act="reload">🔄 পাঠানোর হিসাব রিফ্রেশ করুন</button>';
+  var recent=(S.broadcasts||[]).slice(0,10);
+  h+='<h2 class="sec">📨 পাঠানোর হিস্ট্রি</h2>';
+  h+= recent.length? recent.map(msgStatusHtml).join("")
+                    : '<div class="empty">এখনো কোনো মেসেজ পাঠানো হয়নি।</div>';
+  return h;
+}
+function queueMessage(kind,targetUid){
+  var prefix=kind==="broadcast"?"bc":"dm";
+  var type=document.getElementById(prefix+"-type").value;
+  var text=document.getElementById(prefix+"-text").value.trim();
+  var photoIn=document.getElementById(prefix+"-photo");
+  var voiceIn=document.getElementById(prefix+"-voice");
+  var file=type==="photo"?(photoIn&&photoIn.files[0]):type==="voice"?(voiceIn&&voiceIn.files[0]):null;
+  if(type==="text"&&!text){ toast("মেসেজের লেখাটা লিখুন"); return; }
+  if(type==="photo"&&!file){ toast("ফটোটা বাছুন"); return; }
+  if(type==="voice"&&!file){ toast("ভয়েস / অডিও ফাইলটা বাছুন"); return; }
+  if(file&&file.size>10*1024*1024){ toast("ফাইলটা ১০MB-এর বেশি বড়"); return; }
+  var target=null;
+  if(kind==="direct"){
+    target=S.users.filter(function(x){return x.id===targetUid;})[0];
+    if(!target||!target.tgId){ toast("এই ইউজারকে বটে মেসেজ পাঠানো যাবে না"); return; }
+    if(!confirm("মেসেজটা "+(target.name||"ইউজার")+"-এর বটের ইনবক্সে পাঠাবেন?")) return;
+  }else{
+    var n=broadcastRecipients().length;
+    if(!n){ toast("বট দিয়ে ঢোকা কোনো ইউজার নেই"); return; }
+    if(!confirm("মেসেজটা একসঙ্গে "+n+" জন ইউজারের বটের ইনবক্সে যাবে। পাঠাবেন?")) return;
+  }
+  toast("⏳ মেসেজ তৈরি হচ্ছে...");
+  var mid=uid2("msg");
+  var mediaStep=Promise.resolve({chunks:0,mime:"",name:""});
+  if(type==="photo") mediaStep=compressImage(file,1000,0.82).then(function(d){
+    return uploadMsgMedia(mid,String(d).split(",")[1]||"","image/jpeg","photo.jpg"); });
+  else if(type==="voice") mediaStep=readFileB64(file).then(function(b64){
+    return uploadMsgMedia(mid,b64,file.type||"audio/ogg",file.name||"voice.ogg"); });
+  mediaStep.then(function(media){
+    var doc={ kind:kind, type:type, text:text, caption:text,
+      targetUid:target?target.id:"", targetTgId:target?String(target.tgId):"",
+      targetName:target?(target.name||""):"",
+      mediaChunks:media.chunks, mediaMime:media.mime, mediaName:media.name,
+      status:"pending", total:0, sent:0, failed:0, error:"",
+      createdAt:new Date().toISOString() };
+    return fsPut(C.messages,mid,doc);
+  }).then(function(){
+    toast("✅ মেসেজ পাঠানো শুরু হয়েছে, হিসাব এখানেই দেখতে পাবেন");
+    setTimeout(function(){ reloadAll(); },2500);
+    setTimeout(function(){ reloadAll(); },8000);
+    reloadAll();
+  }).catch(function(e){ toast("পাঠানো যায়নি: "+e.message); });
+}
+function uploadMsgMedia(mid,b64,mime,name){
+  var CH=600000, parts=[];
+  for(var i=0;i<b64.length;i+=CH) parts.push(b64.slice(i,i+CH));
+  var step=Promise.resolve();
+  parts.forEach(function(part,i){
+    step=step.then(function(){ return fsPut(C.msgfiles,mid+"__c"+i,{part:part}); });
+  });
+  return step.then(function(){ return {chunks:parts.length,mime:mime,name:name}; });
+}
+function requestBackup(){
+  /* যেকোনো আপলোড/সেভের পর নিজে নিজে পূর্ণ ব্যাকআপের অনুরোধ যায়;
+     সিস্টেম ৫ মিনিটের মধ্যে ব্যাকআপ নিয়ে নেয় */
+  fsPut(C.settings,"backupRequest",{requestedAt:new Date().toISOString()})
+    .catch(function(){});
+}
+function adminBackup(){
+  var b=S.backupStatus||{}, c=b.counts||{};
+  var totalBal=S.users.reduce(function(x,u){return x+Number(u.balance||0);},0);
+  var h='<h2 class="sec">🛡️ ব্যাকআপ ও নিরাপত্তা</h2>';
+  h+='<div class="notice">✅ সব হিসাবের পূর্ণ ব্যাকআপ <b>৪ জায়গায়</b> থাকে: '+
+     '<b>১)</b> Firebase ডাটাবেসের ভেতরে, <b>২)</b> কম্পিউটারে, '+
+     '<b>৩)</b> আপনার প্রাইভেট টেলিগ্রাম চ্যানেলে ফাইল হয়ে, '+
+     '<b>৪)</b> এই পেজ থেকে ডাউনলোড করে আপনার ফোনে।<br>'+
+     'আপনি নতুন কিছু আপলোড/সেভ করলেই নিজে নিজে আবার ব্যাকআপ নেওয়া হয়। '+
+     'আপডেটের আগেও ব্যাকআপ নেওয়া হয়, তাই আপলোডে কোনো হিসাব বদলায় না, হারায়ও না।</div>';
+  h+='<div class="stats">'+
+     '<div class="stat"><div class="v">'+(c.devstore_users!=null?c.devstore_users:S.users.length)+' জন</div><div class="l">👥 ইউজার (ব্যাকআপে)</div></div>'+
+     '<div class="stat"><div class="v">'+taka(b.totalBalance!=null?b.totalBalance:totalBal)+'</div><div class="l">💰 মোট ব্যালেন্স (ব্যাকআপে)</div></div>'+
+     '<div class="stat"><div class="v">'+(c.devstore_orders!=null?c.devstore_orders:S.orders.length)+'</div><div class="l">🧾 অর্ডার ও হিস্ট্রি</div></div>'+
+     '<div class="stat"><div class="v">'+(c.devstore_deposits!=null?c.devstore_deposits:S.deposits.length)+'</div><div class="l">💳 ডিপোজিটের হিসাব</div></div></div>';
+  h+='<div class="panel"><div class="small">'+
+     (b.lastAt?("🕐 শেষ পূর্ণ ব্যাকআপ: <b>"+fmtDate(b.lastAt)+"</b><br>"):"🕐 শেষ ব্যাকআপের তথ্য লোড হচ্ছে...<br>")+
+     '🔁 নিজে নিজে ব্যাকআপ হয় প্রতি <b>'+(b.intervalHours||1)+' ঘণ্টায়</b>, আর আপনি কিছু আপলোড/সেভ করলেই সাথে সাথে।<br>'+
+     '📦 প্রোডাক্ট, স্টক, ক্যাটাগরি, পেমেন্ট নম্বর, সেটিংস, মেসেজ, কোডিং ফাইল, স্ক্রিনশট — সবই ব্যাকআপে থাকে।</div>'+
+     '<button class="btn btn-main" data-act="backupnow">🛡️ এখনই পূর্ণ ব্যাকআপ নিন</button>'+
+     '<button class="btn btn-blue" data-act="backupdownload">⬇️ ব্যাকআপ ফাইল ডাউনলোড করুন</button>'+
+     '<div class="small" style="margin-top:6px">ডাউনলোড করা ফাইলটা আপনার ফোনে রেখে দিন — এটাও একটা ব্যাকআপ কপি।</div></div>';
+  return h;
+}
+function adminSettings(){
+  var st=S.settings;
+  var h='<h2 class="sec">⚙️ অ্যাপ সেটিংস</h2><div class="panel">';
+  h+='<label class="fl">অ্যাপের নাম</label><input id="set-name" value="'+esc(st.appName)+'">';
+  h+='<label class="fl">টাইটেল (নামের নিচের লেখা)</label><input id="set-title" value="'+esc(st.title||"")+'">';
+  h+='<label class="fl">লোগো (গ্যালারি থেকে)</label><input id="set-logo" type="file" accept="image/*">';
+  if(st.logo||S.tmpLogo) h+='<img class="shot" style="max-width:110px" src="'+(S.tmpLogo||st.logo)+'">';
+  h+='<label class="fl">📢 নোটিশ (ইউজারদের প্রোফাইলের উপরে দেখাবে)</label><textarea id="set-notice" placeholder="যেমন: আজ নতুন প্রোডাক্ট এসেছে, সবাই দেখুন!">'+esc(st.notice||"")+"</textarea>"+
+     '<label class="fl">📢 নোটিশ চালু / বন্ধ</label>'+
+     '<label class="switch"><input type="checkbox" id="set-notice-on" '+(st.noticeOn===false?"":"checked")+'><span class="sl"></span></label>'+
+     '<div class="small" style="margin-top:5px">নোটিশ লিখে চালু রেখে নিচের 💾 সেটিংস সেভ করুন বাটনে ট্যাপ করলেই ইউজাররা হোম পেজে নোটিশটা দেখতে পাবে। বন্ধ করলে বা লেখা খালি রাখলে নোটিশ দেখাবে না।</div>';
+  var _slotCovers=Array.isArray(st.covers)?st.covers.slice():[];
+  if(!_slotCovers.length&&st.noticeCover) _slotCovers=[st.noticeCover];
+  var _bnNum=["১","২","৩","৪","৫"];
+  h+='<label class="fl">🖼 হোম পেজের কভার ফটো — আলাদা আলাদা ৫টা সেকশন</label>'+
+     '<div class="small">প্রতিটা সেকশনে <b>একটা করে</b> কভার ফটো দিন। <b>৫টার মধ্যে ২টা বা ৩টা দিলেও চলবে</b> — যেগুলো দেবেন শুধু সেগুলোই হোম পেজে একটার পর একটা ঘুরে ঘুরে দেখাবে। কোনোটা খালি রাখলে ওইটা দেখাবে না। ফটো বদলাতে ওই সেকশনে নতুন ফটো দিন, সরাতে "সরিয়ে ফেলুন"-এ টিক দিন। তারপর নিচের 💾 সেটিংস সেভ করুন চাপুন।</div>';
+  for(var _ci=0;_ci<5;_ci++){
+    h+='<div class="coverslot"><div class="csh">🖼 কভার ফটো '+_bnNum[_ci]+' নম্বর</div>'+
+       (_slotCovers[_ci]?'<img src="'+esc(_slotCovers[_ci])+'">'+
+         '<label class="fl"><input type="checkbox" id="set-cover-remove-'+_ci+'" style="width:auto"> এই কভার ফটোটা সরিয়ে ফেলুন</label>'
+        :'<div class="csempty">এখন এই সেকশনে কোনো ফটো নেই — চাইলে নিচ থেকে ফটো দিন, না দিলে খালিই থাকবে।</div>')+
+       '<input id="set-cover-slot-'+_ci+'" type="file" accept="image/*"></div>';
+  }
+  h+='<div class="videocard"><label class="fl">🎬 ডিপোজিট ভিডিও — কিভাবে ডিপোজিট/পেমেন্ট করবেন (ইউজারদের ডিপোজিট পেজের উপরে দেখাবে)</label>'+
+     '<div class="small">ভিডিওর <b>লিংক</b> দিন (YouTube বা সরাসরি ভিডিও লিংক), <b>অথবা</b> গ্যালারি থেকে ছোট ভিডিও ফাইল দিন (সর্বোচ্চ 10MB)। ভিডিও ইউজারদের কাছে <b>বন্ধ অবস্থায়</b> থাকবে — কার্ডে ট্যাপ করলেই চালু হবে, বড় স্ক্রিনেও দেখতে পারবে। নিজে নিজে চলবে না।</div>'+
+     '<label class="fl">🔗 ভিডিও লিংক</label><input id="set-depvideo-url" type="url" placeholder="যেমন: https://www.youtube.com/watch?v=..." value="'+esc(st.depositVideoUrl||"")+'">'+
+     '<label class="fl">🎥 অথবা ভিডিও ফাইল (গ্যালারি থেকে, সর্বোচ্চ 10MB)</label><input id="set-depvideo-file" type="file" accept="video/*">'+
+     (st.depositVideoFile?'<div class="small" style="margin-top:5px">✅ এখন ভিডিও ফাইল দেওয়া আছে'+(st.depositVideoFileName?": <b>"+esc(st.depositVideoFileName)+"</b>":"")+'</div>'+
+       '<label class="fl"><input type="checkbox" id="set-depvideo-remove" style="width:auto"> ভিডিও ফাইলটা সরিয়ে ফেলুন</label>':"")+'</div>';
+  h+='<label class="fl">👋 বটের /start ওয়েলকাম নোটিশ (ইউজার /start দিলেই বটে এই লেখা যাবে)</label><textarea id="set-welcome" placeholder="খালি রাখলে স্টকে থাকা প্রোডাক্টের নামসহ নিজে নিজে ওয়েলকাম যাবে">'+esc(st.welcomeText||"")+"</textarea>"+
+     '<div class="small" style="margin-top:5px"><b>খালি রাখলে</b> স্বাগতম জানিয়ে স্টকে থাকা প্রোডাক্টের <b>শুধু নাম</b> নিজে নিজে লিখে যাবে (স্টক কতগুলো আছে তা লেখা হবে না)। নিজে লিখতে চাইলে এখানে লিখুন; লেখার ভিতরে <b>{name}</b> লিখলে দোকানের নাম আর <b>{products}</b> লিখলে স্টকের প্রোডাক্টের নামের তালিকা বসবে। লিখে নিচের 💾 সেটিংস সেভ করুন চাপুন।</div>';
+  h+='<label class="fl">🎧 সাপোর্ট আইডি / লিংক (টেলিগ্রাম)</label><input id="set-support" placeholder="শুধু @আইডি দিলেই হবে, যেমন: @MarKetNoa_Buy" value="'+esc(st.supportLink||"")+'">'+
+     '<div class="small" style="margin-top:5px">শুধু <b>@আইডি</b> দিলেই হবে ভাই — সামনে <b>https://t.me/</b> নিজে নিজে বসে যাবে। চাইলে পুরো লিংকও দিতে পারবেন, দুইটাই চলবে।</div>';
+  h+='<label class="fl">🎧 সাপোর্টের লেখা (ইউজারদের সাপোর্ট পেজে দেখাবে)</label><textarea id="set-support-text">'+esc(st.supportText||DEFAULT_SETTINGS.supportText)+"</textarea>";
+  h+='<label class="fl">📢 টেলিগ্রাম চ্যানেলের লিংক (সাপোর্ট পেজে সাপোর্ট আইডির নিচে দেখাবে)</label><input id="set-channel" placeholder="শুধু @চ্যানেলের_আইডি বা পুরো লিংক — যেকোনোটা দিলেই হবে" value="'+esc(st.channelLink||"")+'">'+
+     '<div class="small" style="margin-top:5px">শুধু <b>@চ্যানেলের আইডি</b> দিলেও হবে, সামনের <b>https://t.me/</b> নিজে নিজে বসবে; পুরো লিংক দিলেও চলবে। এখানে চ্যানেলের লিংক বসিয়ে নিচের 💾 সেটিংস সেভ করুন বাটনে ট্যাপ করুন — তাহলেই সাপোর্ট পেজে সাপোর্ট আইডির নিচে 📢 টেলিগ্রাম চ্যানেলে জয়েন করুন বাটন চালু হবে, লেখা থাকবে সব আপডেট এখানে পাবেন। লিংক খালি থাকলে চ্যানেলের লেখা দেখাবে, কিন্তু জয়েন বাটন চালু হবে না।</div>';
+  h+='<div class="notice">🚀 হোস্টসহ লাইভে ক্রেতা শুধু দরকারি জিনিসটাই দেবে — মিনি অ্যাপ হলে বটের টোকেন + বটের লিংক (যেমন t.me/YourBot), টেলিগ্রাম বট হলে টোকেন + লিংক + অ্যাডমিন আইডি, বাকি প্রোডাক্টে কিছুই না। প্রোডাক্টের ধরন প্রোডাক্ট এডিট থেকে বদলাতে পারবেন।</div>';
+  h+='<label class="fl">সর্বনিম্ন ডিপোজিট (টাকা)</label><input id="set-mindep" type="number" min="0" step="any" value="'+esc(st.minDeposit==null?50:st.minDeposit)+'">'+
+     '<div class="small" style="margin-top:5px">যেমন <b>50</b> বসালে ৳৫০-এর নিচে কেউ ডিপোজিট করতে পারবে না, লেখা আসবে "সর্বনিম্ন ৳৫০ ডিপোজিট করতে হবে"। ৳৫০ বা তার উপরে যত খুশি — লক্ষ/কোটি টাকাও — ডিপোজিট করা যাবে, সর্বোচ্চ কোনো সীমা নেই। <b>0 = কোনো সর্বনিম্ন নেই।</b></div>';
+  h+='<label class="fl">💰 ডিপোজিট চালু / বন্ধ (বন্ধ থাকলে ইউজার ডিপোজিট করতে পারবে না)</label>'+
+     '<label class="switch"><input type="checkbox" id="set-deposit-on" '+(st.depositOn===false?"":"checked")+'><span class="sl"></span></label>';
+  h+='<label class="fl">🤖 অটো-ডিপোজিট অন / অফ (বিকাশ/নগদ SMS মিললে নিজে নিজে অ্যাপ্রুভ; অফ থাকলে আপনি নিজে হাতে কনফার্ম করবেন)</label>'+autoDepositBtn();
+  h+='<label class="fl">⏰ অটো বাতিলের সময় (মিনিট)</label><input id="set-autoreject" type="number" min="0" value="'+esc(st.autoRejectMinutes||0)+'">'+
+     '<div class="small" style="margin-top:5px">SMS মিল না পেলে ডিপোজিট ২৪ ঘণ্টা পেন্ডিং থাকবে (ফোন/ডেটা বন্ধ থাকলে ভুল রিজেক্ট হবে না), তারপর অটো বাতিল হবে। এই ঘরে মিনিটের সংখ্যাটা শুধু ফিড ফেরার পরের অপেক্ষা। <b>0 = অটো বাতিল বন্ধ</b> — পেন্ডিং থাকবে, আপনি নিজে অ্যাপ্রুভ/রিজেক্ট করবেন। মিল পেলে আগেই অটো অ্যাপ্রুভ হয়ে যাবে, বাতিল হবে না।</div>';
+  h+='<div class="small" style="margin-top:8px">🤖 '+autoStatusLine()+"</div>";
+  h+='<button class="btn btn-main" data-act="savesettings">💾 সেটিংস সেভ করুন</button></div>';
+  return h;
+}
+/* ---------- API key / reseller system (2026-12-21) ----------
+   আবেদন -> অ্যাডমিন অ্যাপ্রুভ -> তবেই key + ডকুমেন্ট। Key-এর আসল লেখা
+   ডাটাবেসে কখনো plaintext থাকে না: শুধু hash + স্টক-চাবি দিয়ে
+   encrypted কপি থাকে, আসল key বটের ইনবক্সে একবার পাঠানো হয়। */
+function apiStatusBn(s){ return {pending:"⏳ অ্যাপ্রুভের অপেক্ষায়",approved:"✅ অ্যাপ্রুভ হয়েছে",rejected:"❌ রিজেক্ট হয়েছে",suspended:"⏸️ সাময়িক বন্ধ",revoked:"🚫 বাতিল করা হয়েছে"}[s]||s||""; }
+function apiDocsText(){
+  var app=S.apiApp||{};
+  return [
+"MarketNova Store — Reseller API Document (Coding)",
+"================================================",
+"Key ID (public): "+(app.keyId||"mk_...")+"",
+"API Key (secret): প্রোফাইল → 🔑 API Key থেকে কপি করুন। বটের ইনবক্সেও পাঠানো হয়েছে।",
+"গুরুত্বপূর্ণ: secret key ওয়েবসাইট/মিনি অ্যাপের frontend কোডে রাখবেন না। নিজের bot/server/backend থেকে API call করুন, key environment variable-এ রাখুন।",
+"",
+"কী কী করা যাবে (সব control কোড দিয়ে):",
+"1) products  — সব automatic + manual sell product এবং developer product (coding file/hosted) list, দাম, stock, plan, buyerFields দেখা।",
+"2) balance   — নিজের store balance দেখা।",
+"3) buy       — automatic stock থাকলে সাথে সাথে items; automatic না থাকলে manual stock থাকলে manual order (admin হাতে delivery দেবে)। Developer product id দিলেও buy কাজ করবে।",
+"4) manual_buy— manual stock product-এর order; balance কাটবে, manual stock কমবে, admin bot-এ খবর যাবে, delivery হলে buyer bot inbox-এ যাবে।",
+"5) developer_buy — coding file (option=file, file buyer bot inbox-এ) অথবা hosted/live (option=host, admin setup করবে)।",
+"6) order_status — manual/hosted order-এর অবস্থা, delivery হলে items/text/link দেখা।",
+"ব্যবহারের কোনো fixed limit নেই: balance আর stock থাকলেই order হবে। একই requestId আবার পাঠালে দুইবার টাকা কাটবে না (idempotent)।",
+"",
+"Endpoint:",
+"POST https://vnlqhfikobekmbvoefup.supabase.co/rest/v1/devstore_docs",
+"Headers: apikey + Authorization Bearer = publishable key, Content-Type application/json, Prefer resolution=merge-duplicates",
+"Publishable key: "+SB_KEY+"",
+"",
+"Request JSON:",
+"{\"collection\":\"devstore_apirequests\",\"id\":\"<KEY_ID>_<requestId>\",\"data\":{",
+" \"v\":2,\"keyId\":\"<KEY_ID>\",\"requestId\":\"unique-id\",\"action\":\"buy\",\"productId\":\"sellprod_...\",\"qty\":1,",
+" \"planLabel\":\"\",\"option\":\"\",\"orderId\":\"\",\"buyerDetails\":[],\"ts\":<unix seconds>,",
+" \"signature\":\"<hmac hex>\",\"status\":\"pending\"}}",
+"buyerDetails: product-এর buyerFields থাকলে সব দিতে হবে, যেমন [{\"key\":\"gmail\",\"label\":\"জিমেল অ্যাড্রেস\",\"value\":\"a@gmail.com\"}] অথবা {\"gmail\":\"a@gmail.com\"}।",
+"Signature (v2): HMAC-SHA256(API_KEY, action|productId|qty|planLabel|ts|requestId|option|orderId|SHA256(JSON buyerDetails sorted)) hex।",
+"ts এখনকার সময়ের ১০ মিনিটের মধ্যে হতে হবে।",
+"",
+"Result পড়া:",
+"GET .../devstore_docs?select=data&collection=eq.devstore_apirequests&id=eq.<KEY_ID>_<requestId>",
+"status=done হলে data.resultEnc খুলুন (নিচের code-এ open_result আছে)। status=error হলে data.error দেখুন, টাকা কাটবে না।",
+"buy automatic result: {ok,orderId,title,qty,unitPrice,total,balanceAfter,items:[...]}",
+"manual result: {ok,orderId,status:pending-manual,total,balanceAfter} — পরে order_status call করুন।",
+"products result: {ok,products:[{id,title,price,stock,automaticStock,manualStock,delivery,minQty,plans,buyerFields}],developerProducts:[...]}",
+"",
+"================ Python complete code ================",
+"import os,hashlib,hmac,json,time,uuid,base64,requests",
+"KEY_ID=os.environ['MARKETNOVA_KEY_ID']",
+"API_KEY=os.environ['MARKETNOVA_API_KEY']",
+"SB='https://vnlqhfikobekmbvoefup.supabase.co/rest/v1/devstore_docs'",
+"PUB='"+SB_KEY+"'",
+"H={'apikey':PUB,'Authorization':'Bearer '+PUB,'Content-Type':'application/json'}",
+"def open_result(enc):",
+"    _,nb,tag,cb=enc.split(':',3); key=hashlib.sha256(API_KEY.encode()).digest()",
+"    nonce=base64.b64decode(nb); cipher=base64.b64decode(cb)",
+"    expect=base64.b64encode(hmac.new(key,nonce+cipher,hashlib.sha256).digest()[:16]).decode()",
+"    assert hmac.compare_digest(expect,tag), 'bad result tag'",
+"    out=bytearray(); ctr=0",
+"    while len(out)<len(cipher):",
+"        ks=hashlib.sha256(key+nonce+ctr.to_bytes(4,'big')).digest(); ctr+=1",
+"        out+=bytes(a^b for a,b in zip(cipher[len(out):],ks))",
+"    return json.loads(bytes(out[:len(cipher)]).decode())",
+"def call(action,product_id='',qty=1,plan='',option='',order_id='',buyer_details=None,request_id=None):",
+"    rid=request_id or uuid.uuid4().hex[:20]; ts=int(time.time()); bd=buyer_details or []",
+"    bd_hash=hashlib.sha256(json.dumps(bd,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()).hexdigest()",
+"    msg=f'{action}|{product_id}|{qty}|{plan}|{ts}|{rid}|{option}|{order_id}|{bd_hash}'",
+"    sig=hmac.new(API_KEY.encode(),msg.encode(),hashlib.sha256).hexdigest()",
+"    data={'v':2,'keyId':KEY_ID,'requestId':rid,'action':action,'productId':product_id,'qty':qty,",
+"          'planLabel':plan,'option':option,'orderId':order_id,'buyerDetails':bd,'ts':ts,'signature':sig,'status':'pending'}",
+"    requests.post(SB,headers={**H,'Prefer':'resolution=merge-duplicates'},json={'collection':'devstore_apirequests','id':f'"+(app.keyId||"mk_...")+"_{rid}','data':data},timeout=30).raise_for_status()",
+"    for _ in range(120):",
+"        rows=requests.get(SB,headers=H,params={'select':'data','collection':'eq.devstore_apirequests','id':'eq.'+KEY_ID+'_'+rid},timeout=30).json()",
+"        d=rows[0]['data'] if rows else {}",
+"        if d.get('status')=='done': return open_result(d['resultEnc'])",
+"        if d.get('status')=='error': raise RuntimeError(d.get('error'))",
+"        time.sleep(1)",
+"    raise TimeoutError('result আসেনি; একই request_id দিয়ে আবার check করুন, নতুন order দেবেন না')",
+"# উদাহরণ:",
+"# print(call('products'))",
+"# print(call('balance'))",
+"# print(call('buy','sellprod_xxx',qty=2))",
+"# print(call('manual_buy','sellprod_xxx',qty=1,buyer_details=[{'key':'gmail','label':'জিমেল অ্যাড্রেস','value':'a@gmail.com'}]))",
+"# print(call('developer_buy','prod_xxx',option='file'))  # বা option='host'",
+"# print(call('order_status',order_id='ord_api_xxx'))",
+"",
+"================ JavaScript / Node complete code ================",
+"// npm i node-fetch  (Node 18+ হলে fetch built-in)",
+"const crypto=require('crypto');",
+"const KEY_ID=process.env.MARKETNOVA_KEY_ID, API_KEY=process.env.MARKETNOVA_API_KEY;",
+"const SB='https://vnlqhfikobekmbvoefup.supabase.co/rest/v1/devstore_docs';",
+"const PUB='"+SB_KEY+"';",
+"const H={apikey:PUB,Authorization:'Bearer '+PUB,'Content-Type':'application/json'};",
+"function stable(v){ if(Array.isArray(v)) return '['+v.map(stable).join(',')+']';",
+"  if(v&&typeof v==='object') return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}';",
+"  return JSON.stringify(v); }",
+"function openResult(enc){ const [,nb,tag,cb]=enc.split(':');",
+"  const key=crypto.createHash('sha256').update(API_KEY).digest();",
+"  const nonce=Buffer.from(nb,'base64'), cipher=Buffer.from(cb,'base64');",
+"  const expect=crypto.createHmac('sha256',key).update(Buffer.concat([nonce,cipher])).digest().subarray(0,16).toString('base64');",
+"  if(expect!==tag) throw new Error('bad result tag');",
+"  const out=Buffer.alloc(cipher.length); let ctr=0;",
+"  while(ctr*32<cipher.length){ const c=Buffer.alloc(4); c.writeUInt32BE(ctr);",
+"    const ks=crypto.createHash('sha256').update(Buffer.concat([key,nonce,c])).digest();",
+"    for(let i=0;i<32&&ctr*32+i<cipher.length;i++) out[ctr*32+i]=cipher[ctr*32+i]^ks[i]; ctr++; }",
+"  return JSON.parse(out.toString()); }",
+"async function call(action,productId='',qty=1,plan='',option='',orderId='',buyerDetails=[],requestId){",
+"  const rid=requestId||crypto.randomUUID().replaceAll('-','').slice(0,20), ts=Math.floor(Date.now()/1000);",
+"  const bdHash=crypto.createHash('sha256').update(stable(buyerDetails)).digest('hex');",
+"  const msg=[action,productId,qty,plan,ts,rid,option,orderId,bdHash].join('|');",
+"  const signature=crypto.createHmac('sha256',API_KEY).update(msg).digest('hex');",
+"  const data={v:2,keyId:KEY_ID,requestId:rid,action,productId,qty,planLabel:plan,option,orderId,buyerDetails,ts,signature,status:'pending'};",
+"  await fetch(SB,{method:'POST',headers:{...H,Prefer:'resolution=merge-duplicates'},body:JSON.stringify({collection:'devstore_apirequests',id:KEY_ID+'_'+rid,data})});",
+"  for(let i=0;i<120;i++){ const rows=await (await fetch(SB+'?select=data&collection=eq.devstore_apirequests&id=eq.'+KEY_ID+'_'+rid,{headers:H})).json();",
+"    const d=rows[0]?.data||{}; if(d.status==='done') return openResult(d.resultEnc);",
+"    if(d.status==='error') throw new Error(d.error); await new Promise(r=>setTimeout(r,1000)); }",
+"  throw new Error('timeout; same requestId diye check korun'); }",
+"// উদাহরণ: console.log(await call('products')); console.log(await call('buy','sellprod_xxx',2));",
+"",
+"Bot/Website/Mini App বানানোর নিয়ম:",
+"- User আপনার bot/app-এ product বাছবে → আপনার server call('buy',...) করবে → items পেলে user-কে delivery দেবেন।",
+"- Manual order হলে orderId save রাখুন, মাঝে মাঝে call('order_status',...) করে delivery হলে user-কে পাঠান।",
+"- নিজের user-এর কাছ থেকে টাকা নেওয়া, নিজের দাম/লাভ, নিজের balance — এগুলো আপনার system; MarketNova balance থেকে wholesale দাম কাটবে।",
+"- Error হলে টাকা কাটবে না: insufficient_balance, out_of_stock, below_min_qty, plan_not_found, buyer_details_required, bad_signature, stale_request।",
+"- Key ফাঁস হলে প্রোফাইল → 🔑 API Key → Reset করুন। পুরনো key সাথে সাথে বন্ধ, নতুন key bot inbox-এও যাবে। বারবার Reset করা যাবে।"
+].join(String.fromCharCode(10));
+}
+function apiKeyCacheId(app){ return (app&&app.keyId||"")+"_"+String((app&&app.keyHash)||"").slice(0,16); }
+function apiCachedKey(app){
+  if(!app||!app.keyId) return "";
+  if(S.apiKeyPlain&&S.apiKeyPlainFor===apiKeyCacheId(app)) return S.apiKeyPlain;
+  try{ return localStorage.getItem("ds_api_key_"+apiKeyCacheId(app))||""; }catch(e){ return ""; }
+}
+function copyTextValue(txt,msg){
+  var done=function(){ toast(msg||"✅ কপি হয়েছে"); };
+  if(navigator.clipboard&&navigator.clipboard.writeText)
+    navigator.clipboard.writeText(txt).then(done).catch(function(){ fallbackCopy(txt); done(); });
+  else { fallbackCopy(txt); done(); }
+}
+function apiLooksSecret(v){
+  var t=String(v==null?"":v).trim();
+  if(!t||/\s/.test(t)) return false;
+  if(/^(mn_live_|mbk_|sk-|ghp_|github_pat_|xox[baprs]-)/i.test(t)) return true;
+  if(t.length>=28&&/^[A-Za-z0-9_\-\.]+$/.test(t)&&/[0-9]/.test(t)&&/[A-Za-z]/.test(t)) return true;
+  if(t.length>=32&&/^[A-Fa-f0-9]+$/.test(t)) return true;
+  return false;
+}
+function apiSafeText(v){ return apiLooksSecret(v)?"🔒 গোপন মান লুকানো হয়েছে":String(v==null?"":v); }
+function apiSafeTgLink(v){
+  var t=String(v==null?"":v).trim();
+  if(!t||apiLooksSecret(t)) return "";
+  if(/^@?[A-Za-z0-9_]{4,32}$/.test(t)) return normTgLink(t);
+  if(/^(https?:\/\/)?(www\.)?(t\.me|telegram\.me)\/@?[A-Za-z0-9_]{4,32}\/?$/i.test(t)) return normTgLink(t);
+  if(/^(https?:\/\/)?(www\.)?(t\.me|telegram\.me)\/\+[A-Za-z0-9_\-]{8,}$/i.test(t)) return normTgLink(t);
+  return "";
+}
+function apiSectionHtml(){
+  var me=S.me||{}, app=S.apiApp;
+  var h='<button class="btn btn-main apibtn" data-act="apitoggle">🔑 API Key'+
+    (app?' <small>• '+apiStatusBn(app.status)+'</small>':"")+'</button>';
+  var apiApproved=app&&(app.status==="approved"||app.status==="suspended");
+  if(apiApproved ? S.apiHidden : !S.apiOpen) return h;
+  h+='<div class="panel apipanel">';
+  if(!me.id){ return h+'<div class="notice">বট থেকে অ্যাপে ঢুকুন ভাই।</div></div>'; }
+  h+='<label class="fl">🆔 আপনার ID নম্বর</label><div class="rowbtns"><input readonly value="'+esc(me.tgId||"")+'" style="flex:1">'+
+     '<button class="btn btn-blue" data-act="copy" data-v="'+esc(me.tgId||"")+'">📋 ID কপি</button></div>';
+  if(app&&(app.status==="approved"||app.status==="suspended")){
+    var plain=apiCachedKey(app);
+    h+='<div class="notice">'+apiStatusBn(app.status)+'</div>'+
+       '<label class="fl">🔑 Key ID</label>'+
+       '<div class="rowbtns"><input readonly value="'+esc(app.keyId||"")+'" style="flex:1">'+
+       '<button class="btn btn-blue" data-act="copy" data-v="'+esc(app.keyId||"")+'">📋 কপি</button></div>';
+    if(plain){
+      h+='<label class="fl">🔐 API Key (secret)</label>'+
+         '<input readonly value="'+esc(plain)+'">'+
+         '<button class="btn btn-green" data-act="apicopykey">📋 এক ক্লিকে API key কপি করুন</button>';
+    }else{
+      if(!S.apiKeyLoading&&!S.apiKeyError) setTimeout(function(){ startApiReveal(false); },0);
+      h+='<div class="small" style="margin:8px 0">'+(S.apiKeyError?esc(S.apiKeyError):"⏳ আপনার API key আসছে...")+'</div>';
+      if(S.apiKeyError) h+='<button class="btn btn-green" data-act="apireveal">🔄 আবার চেষ্টা করুন</button>';
+    }
+    h+='<button class="btn btn-blue" data-act="apireset">🔄 API key Reset / Change করুন</button>';
+    h+='<div class="rowbtns"><button class="btn btn-blue" data-act="apidocdl">📄 ডকুমেন্ট ডাউনলোড</button>'+
+       '<button class="btn btn-blue" data-act="apidoccopy">📋 ডকুমেন্ট কপি</button></div>'+
+       '<details style="margin-top:10px"><summary>📖 ডকুমেন্ট দেখুন</summary><pre style="white-space:pre-wrap;font-size:12px;line-height:1.5">'+esc(apiDocsText())+'</pre></details>';
+    return h+"</div>";
+  }
+  if(app&&app.status==="pending"){
+    return h+'<div class="notice">⏳ আবেদন জমা হয়েছে — অ্যাডমিন দেখছেন।</div></div>';
+  }
+  if(app&&app.status==="revoked"){
+    return h+'<div class="notice">🚫 API key বাতিল করা হয়েছে। কারণ জানতে সাপোর্টে মেসেজ করুন।</div></div>';
+  }
+  if(app&&app.status==="rejected"){
+    h+='<div class="notice">❌ আগের আবেদনটা রিজেক্ট হয়েছে। আবার আবেদন করতে পারবেন।</div>';
+  }
+  h+='<label class="fl">👤 আপনার নাম *</label><input id="api-name" placeholder="যেমন: মোঃ রাকিব" value="'+esc((app&&app.name)||me.name||"")+'">'+
+     '<label class="fl">✈️ টেলিগ্রাম ইউজারনেম *</label><input id="api-tguser" placeholder="যেমন: @YourUsername" value="'+esc((app&&app.tgUsername)||(me.username?("@"+me.username):""))+'">'+
+     '<label class="fl">📢 টেলিগ্রাম চ্যানেল *</label><input id="api-channel" placeholder="যেমন: @YourChannel বা লিংক" value="'+esc((app&&!apiLooksSecret(app.channel))?app.channel:"")+'">'+
+     '<label class="fl">💬 WhatsApp নম্বর *</label><input id="api-whatsapp" inputmode="tel" placeholder="যেমন: 01XXXXXXXXX" value="'+esc((app&&app.whatsapp)||"")+'">'+
+     '<label class="fl">🎯 কীসের জন্য API key লাগবে? *</label><textarea id="api-purpose" placeholder="যেমন: আমার টেলিগ্রাম বট থেকে VPN অ্যাকাউন্ট বিক্রি করব">'+esc((app&&app.purpose)||"")+'</textarea>'+
+     '<button class="btn btn-main" data-act="apisubmit">📨 আবেদন সাবমিট করুন</button>';
+  return h+"</div>";
+}
+/* নিজের secret key সরাসরি দেখা/Reset: কোনো কোড লাগবে না। Telegram-এর
+   নিজের যাচাই তথ্য (initData) সার্ভারের চাবিতে encrypted করে পাঠানো হয়,
+   সার্ভার যাচাই করে key শুধু এই ফোনের একবারের চাবিতে encrypted ফেরত দেয়।
+   আসল key ডাটাবেসে খোলা থাকে না। */
+var _apiRevealPriv=null, _apiRevealPoll=null;
+function b64uToBytes(t){
+  t=String(t||"").replace(/-/g,"+").replace(/_/g,"/");
+  while(t.length%4) t+="=";
+  return b64dec(t);
+}
+function startApiReveal(isReset){
+  var me=S.me||{}, app=S.apiApp;
+  if(!app||!app.keyId){ toast("API key পাওয়া যায়নি ভাই"); return; }
+  if(S.apiKeyLoading) return;
+  var tg=window.Telegram&&window.Telegram.WebApp;
+  var initData=(tg&&tg.initData)||tgHashInitData();
+  if(!initData){ S.apiKeyError="বট থেকে মিনি অ্যাপ খুললেই API key সরাসরি দেখা যাবে ভাই।"; render(); return; }
+  if(!crypto.subtle||!crypto.subtle.generateKey){ S.apiKeyError="এই ব্রাউজারে key দেখা যাবে না — বটের ইনবক্সে দেখুন ভাই।"; render(); return; }
+  S.apiKeyLoading=true; S.apiKeyError=""; render();
+  var kpRef=null, jwkRef=null;
+  crypto.subtle.generateKey({name:"ECDH",namedCurve:"P-256"},true,["deriveBits"]).then(function(kp){
+    kpRef=kp; _apiRevealPriv=kp.privateKey;
+    return crypto.subtle.exportKey("jwk",kp.publicKey);
+  }).then(function(jwk){
+    jwkRef={kty:jwk.kty,crv:jwk.crv,x:jwk.x,y:jwk.y};
+    return Promise.all([fsGet(C.settings,"apiRevealServer"),fsGet(C.settings,"apiValidatorServer")]);
+  }).then(function(srvs){
+    var srv=srvs[0], val=srvs[1];
+    if(!srv||!srv.pubJwk||!val||!val.pubJwk) throw new Error("সার্ভার তৈরি হচ্ছে — একটু পরে আবার খুলুন ভাই");
+    return Promise.all([
+      crypto.subtle.importKey("jwk",{kty:"EC",crv:"P-256",x:srv.pubJwk.x,y:srv.pubJwk.y},{name:"ECDH",namedCurve:"P-256"},false,[]),
+      crypto.subtle.importKey("jwk",{kty:"EC",crv:"P-256",x:val.pubJwk.x,y:val.pubJwk.y},{name:"ECDH",namedCurve:"P-256"},false,[])]);
+  }).then(function(pubs){
+    return Promise.all([
+      crypto.subtle.deriveBits({name:"ECDH",public:pubs[0]},kpRef.privateKey,256),
+      crypto.subtle.deriveBits({name:"ECDH",public:pubs[1]},kpRef.privateKey,256)]);
+  }).then(function(shareds){
+    return Promise.all([crypto.subtle.digest("SHA-256",shareds[0]),crypto.subtle.digest("SHA-256",shareds[1])]);
+  }).then(function(hs){
+    var payload=JSON.stringify({initData:initData,uid:me.id,tgId:me.tgId||app.tgId||"",
+      keyId:app.keyId,action:isReset?"reset":"reveal",pubJwk:jwkRef,
+      nonce:randHex(16),ts:Math.floor(Date.now()/1000)});
+    function enc(h){
+      var key=new Uint8Array(h), nonce=crypto.getRandomValues(new Uint8Array(12));
+      return xorStream(key,nonce,new TextEncoder().encode(payload)).then(function(cipher){
+        return hmacTag(key,nonce,cipher).then(function(tag){
+          return "api1:"+b64enc(nonce)+":"+tag+":"+b64enc(cipher);
+        });
+      });
+    }
+    return Promise.all([enc(hs[0]),enc(hs[1])]);
+  }).then(function(encs){
+    var authEnc=encs[0], validatorEnc=encs[1];
+    var id=uid2("rev"), now=new Date();
+    S.apiRevealId=id;
+    return fsPut(C.apireveals,id,{uid:me.id,tgId:me.tgId||app.tgId||"",keyId:app.keyId,
+      action:isReset?"reset":"reveal",authEnc:authEnc,validatorEnc:validatorEnc,pubJwk:jwkRef,status:"pending-validation",
+      createdAt:now.toISOString(),expiresAt:new Date(now.getTime()+300000).toISOString(),
+      resultEnc:"",serverPubJwk:null,error:""});
+  }).then(function(){
+    var tries=0;
+    clearInterval(_apiRevealPoll);
+    _apiRevealPoll=setInterval(function(){
+      tries++;
+      fsGet(C.apireveals,S.apiRevealId).then(function(d){
+        if(!d) return;
+        if(d.status==="done"&&d.resultEnc&&d.serverPubJwk){
+          clearInterval(_apiRevealPoll);
+          decryptApiReveal(d).then(function(plain){
+            return loadMine().then(function(){
+              var app2=S.apiApp||app;
+              S.apiKeyPlain=plain; S.apiKeyPlainFor=apiKeyCacheId(app2);
+              try{ localStorage.setItem("ds_api_key_"+S.apiKeyPlainFor,plain); }catch(e){}
+              S.apiRevealId=""; _apiRevealPriv=null; S.apiKeyLoading=false; S.apiKeyError=""; render();
+              toast(isReset?"✅ নতুন API key এসেছে — বটের ইনবক্সেও জানানো হয়েছে":"✅ API key এসেছে — এক ক্লিকে কপি করুন");
+            });
+          }).catch(function(){ S.apiKeyLoading=false; S.apiKeyError="key খোলা যায়নি — আবার চেষ্টা করুন ভাই।"; render(); });
+        }else if(d.status==="error"||d.status==="expired"){
+          clearInterval(_apiRevealPoll); S.apiRevealId=""; S.apiKeyLoading=false;
+          S.apiKeyError="key আনা যায়নি — বট থেকে অ্যাপ আবার খুলে চেষ্টা করুন ভাই।"; render();
+        }else if(tries>90){
+          clearInterval(_apiRevealPoll); S.apiKeyLoading=false;
+          S.apiKeyError="সার্ভার সাড়া দিচ্ছে না — একটু পরে আবার চেষ্টা করুন ভাই।"; render();
+        }
+      }).catch(function(){});
+    },1000);
+  }).catch(function(e){ S.apiRevealId=""; S.apiKeyLoading=false; S.apiKeyError=e.message||"key আনা যায়নি ভাই।"; render(); });
+}
+function resetOwnApiKey(){
+  if(S.apiKeyLoading) return;
+  if(!confirm("API key Reset করবেন? পুরনো key সাথে সাথে বন্ধ হয়ে নতুন key আসবে।")) return;
+  S.apiKeyPlain=""; S.apiKeyPlainFor=""; S.apiKeyError="";
+  startApiReveal(true);
+}
+function decryptApiReveal(d){
+  return crypto.subtle.importKey("jwk",{kty:"EC",crv:"P-256",x:d.serverPubJwk.x,y:d.serverPubJwk.y},
+    {name:"ECDH",namedCurve:"P-256"},false,[]).then(function(pub){
+    return crypto.subtle.deriveBits({name:"ECDH",public:pub},_apiRevealPriv,256);
+  }).then(function(shared){
+    return crypto.subtle.digest("SHA-256",shared);
+  }).then(function(h){
+    var key=new Uint8Array(h), parts=String(d.resultEnc).split(":");
+    var nonce=b64dec(parts[1]), cipher=b64dec(parts[3]||"");
+    return hmacTag(key,nonce,cipher).then(function(tag){
+      if(tag!==parts[2]) throw new Error("tag");
+      return xorStream(key,nonce,cipher);
+    });
+  }).then(function(plain){ return new TextDecoder().decode(plain); });
+}
+function submitApiApplication(){
+  var me=S.me||{}; if(!me.id){ toast("বট থেকে অ্যাপে ঢুকুন ভাই"); return; }
+  var g=function(id){ var e=document.getElementById(id); return e?e.value.trim():""; };
+  var name=g("api-name"), tg=g("api-tguser"), ch=g("api-channel"), wa=g("api-whatsapp"), pu=g("api-purpose");
+  if(name.length<3){ toast("আপনার নামটা লিখুন ভাই"); return; }
+  if(!/^@?[A-Za-z0-9_]{4,}$/.test(tg.replace(/\s/g,""))){ toast("টেলিগ্রাম ইউজারনেম ঠিক করে লিখুন ভাই — যেমন @YourUsername"); return; }
+  if(ch.length<4||apiLooksSecret(ch)||!apiSafeTgLink(ch)){ toast("টেলিগ্রাম চ্যানেলের @আইডি বা t.me লিংক দিন ভাই — কোনো গোপন key দেবেন না"); return; }
+  if(wa.replace(/[^0-9]/g,"").length<11){ toast("WhatsApp নম্বরটা ঠিক করে দিন ভাই"); return; }
+  if(pu.length<10){ toast("কীসের জন্য API key লাগবে, একটু লিখে দিন ভাই"); return; }
+  if(!confirm("আবেদনটা অ্যাডমিনের কাছে পাঠাবেন?")) return;
+  toast("⏳ আবেদন পাঠানো হচ্ছে...");
+  var now=new Date().toISOString();
+  var doc={uid:me.id,tgId:me.tgId||"",userName:me.name||"",name:name,
+    tgUsername:tg.charAt(0)==="@"?tg:("@"+tg),channel:ch,whatsapp:wa,purpose:pu,
+    status:"pending",createdAt:(S.apiApp&&S.apiApp.createdAt)||now,updatedAt:now,
+    keyId:"",keyHash:"",keyEnc:"",keyDelivered:false,apiNotifyPending:true,apiAdminNotifyPending:true,keyNotifyReason:"submitted",applicationNotifiedFor:"",totalOrders:(S.apiApp&&S.apiApp.totalOrders)||0,totalSpent:(S.apiApp&&S.apiApp.totalSpent)||0};
+  fsPut(C.apiapps,me.id,doc).then(function(){
+    S.apiApp=Object.assign({id:me.id},doc);
+    var mid=uid2("msg"), txt="🔑 নতুন API key আবেদন এসেছে ভাই\n👤 "+name+" ("+doc.tgUsername+")\n📢 চ্যানেল: "+apiSafeText(ch)+"\n💬 WhatsApp: "+wa+"\n🎯 কারণ: "+pu+"\nঅ্যাডমিন প্যানেল → 🔑 API Key থেকে অ্যাপ্রুভ/রিজেক্ট করুন।";
+    return fsPut(C.messages,mid,{kind:"direct",type:"text",text:txt,caption:txt,targetUid:"",targetTgId:"7169508726",targetName:"",mediaChunks:0,mediaMime:"",mediaName:"",status:"pending",total:0,sent:0,failed:0,error:"",createdAt:now}).catch(function(){});
+  }).then(function(){ render(); toast("✅ আবেদন জমা হয়েছে — অ্যাপ্রুভ হলেই বটের ইনবক্সে key যাবে"); })
+    .catch(function(e){ toast("আবেদন যায়নি: "+e.message); });
+}
+function downloadApiDocs(){
+  if(!S.apiApp||(S.apiApp.status!=="approved"&&S.apiApp.status!=="suspended")){ toast("অ্যাপ্রুভ হলেই ডকুমেন্ট পাবেন ভাই"); return; }
+  var blob=new Blob([apiDocsText()],{type:"text/plain;charset=utf-8"});
+  var a=document.createElement("a"); a.href=URL.createObjectURL(blob);
+  a.download="marketnova-api-document.txt"; document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },500);
+  toast("📄 ডকুমেন্ট ডাউনলোড হচ্ছে");
+}
+function sha256Hex(text){
+  return crypto.subtle.digest("SHA-256",new TextEncoder().encode(String(text))).then(function(h){
+    return Array.prototype.map.call(new Uint8Array(h),function(b){return ("0"+b.toString(16)).slice(-2);}).join("");
+  });
+}
+function randHex(n){
+  var b=crypto.getRandomValues(new Uint8Array(n));
+  return Array.prototype.map.call(b,function(x){return ("0"+x.toString(16)).slice(-2);}).join("");
+}
+function issueApiKey(app,regen){
+  if(!stockKeyBytes()){ toast("স্টক সুরক্ষার চাবি এই পেজে নেই — গোপন অ্যাডমিন লিংক থেকে খুলুন ভাই"); return; }
+  var msg=regen?("পুরনো key বাতিল করে নতুন key দেবেন? পুরনোটা সাথে সাথে বন্ধ হয়ে যাবে।")
+               :("এই আবেদন অ্যাপ্রুভ করে API key দেবেন?");
+  if(!confirm(msg)) return;
+  var key="mn_live_"+randHex(24), keyId="mk_"+randHex(6), now=new Date().toISOString();
+  toast("⏳ key তৈরি হচ্ছে...");
+  Promise.all([sha256Hex(key),encryptPiece(key)]).then(function(r){
+    return fsPut(C.apiapps,app.id,{status:"approved",keyId:keyId,keyHash:r[0],keyEnc:r[1],
+      keyDelivered:false,apiNotifyPending:true,apiAdminNotifyPending:true,keyNotifyReason:regen?"reset":"approve",approvedAt:now,updatedAt:now,revokedAt:""},
+      ["status","keyId","keyHash","keyEnc","keyDelivered","apiNotifyPending","apiAdminNotifyPending","keyNotifyReason","approvedAt","updatedAt","revokedAt"]);
+  }).then(function(){ reloadAll("✅ অ্যাপ্রুভ হয়েছে — key বটের ইনবক্সে যাবে"); })
+    .catch(function(e){ toast("হয়নি: "+e.message); });
+}
+function apiContactBtns(a){
+  var wa=String(a.whatsapp||"").replace(/[^0-9]/g,"");
+  if(wa.indexOf("01")===0) wa="880"+wa.slice(1);
+  var tg=apiSafeTgLink(a.tgUsername), ch=apiSafeTgLink(a.channel), h='<div class="rowbtns">';
+  if(wa) h+='<a href="https://wa.me/'+esc(wa)+'" target="_blank" style="flex:1;text-decoration:none"><button class="btn btn-green" style="width:100%">💬 WhatsApp</button></a>';
+  if(tg) h+='<a href="'+esc(tg)+'" target="_blank" style="flex:1;text-decoration:none"><button class="btn btn-blue" style="width:100%">✈️ টেলিগ্রাম</button></a>';
+  if(ch) h+='<a href="'+esc(ch)+'" target="_blank" style="flex:1;text-decoration:none"><button class="btn btn-blue" style="width:100%">📢 চ্যানেল</button></a>';
+  return h+"</div>";
+}
+function filterApiApps(q){
+  q=String(q||"").trim().toLowerCase().replace(/^@/,"");
+  var apps=(S.apiApps||[]).slice().sort(function(a,b){return String(b.updatedAt||b.createdAt||"").localeCompare(String(a.updatedAt||a.createdAt||""));});
+  var tab=S.apiAdminTab==="approved"?"approved":"pending";
+  var list=q?apps.filter(function(a){
+    var u=(S.users||[]).filter(function(x){return x.id===a.uid||x.id===a.id;})[0]||{};
+    return [a.tgId,u.tgId,a.uid,a.id,a.keyId,a.name,a.userName,a.tgUsername,a.whatsapp,a.channel]
+      .some(function(v){return String(v||"").toLowerCase().replace(/^@/,"").indexOf(q)>-1;});
+  }):apps.filter(function(a){return tab==="pending"?a.status==="pending":a.status!=="pending";});
+  var el=document.getElementById("api-admin-list");
+  if(el) el.innerHTML=list.length?list.map(apiAppCard).join(""):'<div class="empty">এই ID/নামে কোনো আবেদন পাওয়া যায়নি।</div>';
+}
+function apiAppCard(a){
+  var u=(S.users||[]).filter(function(x){return x.id===a.uid||x.id===a.id;})[0]||{};
+  var hh='<div class="mini apicard"><div class="tt">👤 '+esc(apiSafeText(a.name||a.userName||"ইউজার"))+' <span class="badge '+(a.status==="approved"?"b-ok":(a.status==="pending"?"b-pend":"b-rej"))+'">'+apiStatusBn(a.status)+'</span></div>'+
+    '<div class="small">✈️ '+esc(apiSafeText(a.tgUsername||""))+'</div>'+
+    '<div class="rowbtns" style="margin:4px 0"><input readonly value="'+esc(a.tgId||u.tgId||"")+'" style="flex:1" aria-label="User ID number">'+
+    '<button class="btn btn-blue" data-act="copy" data-v="'+esc(a.tgId||u.tgId||"")+'">🆔 ID কপি</button></div>'+
+    '<div class="small">📢 চ্যানেল: '+esc(apiSafeText(a.channel||""))+'<br>💬 WhatsApp: '+esc(apiSafeText(a.whatsapp||""))+
+    '<br>🎯 কারণ: '+esc(apiSafeText(a.purpose||""))+'<br>💰 ব্যালেন্স: <b>'+taka(u.balance||0)+'</b> • আবেদন: '+fmtDate(a.createdAt)+
+    (a.keyId?'<br>🔑 Key ID: <b>'+esc(a.keyId)+'</b>'+(a.keyDelivered?" • key ইনবক্সে পাঠানো হয়েছে":" • key ইনবক্সে যাওয়ার অপেক্ষায়"):"")+
+    '<br>🛒 API অর্ডার: '+Number(a.totalOrders||0)+'টি • মোট খরচ: '+taka(a.totalSpent||0)+
+    (a.lastUsedAt?' • শেষ ব্যবহার: '+fmtDate(a.lastUsedAt):"")+'</div>';
+  hh+=apiContactBtns(a);
+  if(a.status==="pending"){
+    hh+='<div class="rowbtns"><button class="btn btn-green" data-act="apiapprove" data-v="'+a.id+'">✅ অ্যাপ্রুভ + key দিন</button>'+
+        '<button class="btn btn-red" data-act="apireject" data-v="'+a.id+'">❌ রিজেক্ট</button></div>';
+  }else if(a.status==="approved"){
+    hh+='<div class="rowbtns"><button class="btn btn-blue" data-act="apiregen" data-v="'+a.id+'">🔄 নতুন key দিন</button>'+
+        '<button class="btn btn-red" data-act="apisuspend" data-v="'+a.id+'">⏸️ সাময়িক বন্ধ</button></div>'+
+        '<div class="rowbtns"><button class="btn btn-red" data-act="apireject" data-v="'+a.id+'">❌ রিজেক্ট করুন</button>'+
+        '<button class="btn btn-red" data-act="apirevoke" data-v="'+a.id+'">🚫 key বাতিল</button></div>';
+  }else if(a.status==="suspended"){
+    hh+='<div class="rowbtns"><button class="btn btn-green" data-act="apireconfirm" data-v="'+a.id+'">✅ আবার কনফার্ম করুন</button>'+
+        '<button class="btn btn-red" data-act="apireject" data-v="'+a.id+'">❌ রিজেক্ট করুন</button></div>'+
+        '<button class="btn btn-red" data-act="apirevoke" data-v="'+a.id+'">🚫 key বাতিল</button>';
+  }else if(a.status==="rejected"||a.status==="revoked"){
+    hh+='<button class="btn btn-green" data-act="apireconfirm" data-v="'+a.id+'">✅ আবার কনফার্ম করুন'+(a.keyEnc?"":" + নতুন key দিন")+'</button>';
+  }
+  return hh+"</div>";
+}
+function adminApiKeys(){
+  var apps=(S.apiApps||[]).slice().sort(function(a,b){
+    return String(b.updatedAt||b.createdAt||"").localeCompare(String(a.updatedAt||a.createdAt||""));
+  });
+  var pend=apps.filter(function(a){return a.status==="pending";});
+  var hist=apps.filter(function(a){return a.status!=="pending";});
+  var appr=apps.filter(function(a){return a.status==="approved";}).length;
+  var tab=S.apiAdminTab==="approved"?"approved":"pending";
+  var h='<h2 class="sec apisec">🔑 API Key — রিসেলার কন্ট্রোল</h2>'+
+    '<div class="stats apistats"><div class="stat"><div class="v">'+pend.length+' জন</div><div class="l">⏳ পেন্ডিং আবেদন</div></div>'+
+    '<div class="stat"><div class="v">'+appr+' জন</div><div class="l">✅ অ্যাপ্রুভ করা</div></div></div>'+
+    '<div class="rowbtns apitabs"><button class="btn '+(tab==="pending"?"btn-main":"btn-ghost")+'" data-act="apitab" data-v="pending">⏳ পেন্ডিং ('+pend.length+')</button>'+
+    '<button class="btn '+(tab==="approved"?"btn-main":"btn-ghost")+'" data-act="apitab" data-v="approved">✅ অ্যাপ্রুভ / হিস্ট্রি ('+hist.length+')</button></div>';
+  var list=tab==="pending"?pend:hist;
+  h+='<input id="api-admin-search" type="search" inputmode="search" placeholder="🔎 ID নম্বর / নাম / ইউজারনেম / WhatsApp দিয়ে সার্চ করুন" oninput="filterApiApps(this.value)" style="margin:6px 0">';
+  h+='<div id="api-admin-list">';
+  if(!list.length) h+='<div class="empty">'+(tab==="pending"?"এখন পেন্ডিং আবেদন নেই।":"এখনো অ্যাপ্রুভ/হিস্ট্রি নেই।")+'</div>';
+  else h+=list.map(apiAppCard).join("");
+  return h+'</div>';
+}
+function apiAdminAction(act,id){
+  var app=(S.apiApps||[]).filter(function(a){return a.id===id;})[0]; if(!app) return;
+  var now=new Date().toISOString();
+  if(act==="apiapprove") return issueApiKey(app,false);
+  if(act==="apiregen") return issueApiKey(app,true);
+  if(act==="apireconfirm"){
+    if(!app.keyEnc) return issueApiKey(app,false);
+    if(!confirm("আবার কনফার্ম করে API key চালু করবেন?")) return;
+    fsPut(C.apiapps,id,{status:"approved",keyDelivered:false,apiNotifyPending:true,apiAdminNotifyPending:true,keyNotifyReason:"approve",updatedAt:now},["status","keyDelivered","apiNotifyPending","apiAdminNotifyPending","keyNotifyReason","updatedAt"]).then(function(){
+      reloadAll("✅ আবার কনফার্ম হয়েছে ভাই");
+    }).catch(function(e){ toast("হয়নি: "+e.message); });
+    return;
+  }
+  var conf={apireject:"রিজেক্ট করবেন? API অর্ডার বন্ধ থাকবে, চাইলে পরে আবার কনফার্ম করতে পারবেন।",
+    apisuspend:"API key সাময়িক বন্ধ করবেন? অর্ডার বন্ধ থাকবে।",
+    apirevoke:"key পুরোপুরি বাতিল করবেন? এটা আর চলবে না।"}[act];
+  if(!skipConfirm&&!confirm(conf)) return;
+  var fields={updatedAt:now,apiNotifyPending:true,apiAdminNotifyPending:true,keyNotifyReason:act.replace("api","")};
+  if(act==="apireject") fields.status="rejected";
+  if(act==="apisuspend") fields.status="suspended";
+  if(act==="apirevoke"){ fields.status="revoked"; fields.keyHash=""; fields.keyEnc=""; fields.revokedAt=now; }
+  fsPut(C.apiapps,id,fields,Object.keys(fields)).then(function(){
+    reloadAll("✅ হয়ে গেছে ভাই");
+  }).catch(function(e){ toast("হয়নি: "+e.message); });
+}
+
+/* ---------- SMS app license control ---------- */
+function licDaysLeft(l){ if(!l||!l.expiresAt) return "আনলিমিটেড"; var ms=l.expiresAt-Date.now();
+  if(ms<=0) return "মেয়াদ শেষ"; var d=Math.floor(ms/86400000),h=Math.floor(ms%86400000/3600000);
+  return "বাকি "+d+" দিন "+h+" ঘণ্টা"; }
+function licStatusBadge(l){
+  if(l.status==="approved"&&(!l.expiresAt||l.expiresAt>Date.now())) return '<span class="badge b-ok">✅ চালু • '+licDaysLeft(l)+'</span>';
+  if(l.status==="approved") return '<span class="badge b-rej">⌛ মেয়াদ শেষ</span>';
+  if(l.status==="rejected") return '<span class="badge b-rej">❌ রিজেক্ট</span>';
+  if(l.status==="revoked") return '<span class="badge b-rej">🚫 বন্ধ (revoke)</span>';
+  return '<span class="badge">⏳ পেন্ডিং</span>'; }
+function licCard(l){
+  var id=esc(l.id);
+  var h='<div class="mini" data-liccard="'+id+'"><div class="tt">🪪 '+id+' '+licStatusBadge(l)+'</div>'+
+    '<div class="small">📱 '+esc(l.model||"ডিভাইস জানা নেই")+
+    (l.createdAt?' • আবেদন: '+fmtDate(new Date(l.createdAt).toISOString()):'')+
+    (l.expiresAt?' • মেয়াদ শেষ: '+fmtDate(new Date(l.expiresAt).toISOString()):'')+'</div>'+
+    licIdentityHtml(l)+
+    '<div class="rowbtns"><button class="btn btn-green" data-act="licq30" data-v="'+id+'">✅ ৩০ দিন অ্যাপ্রুভ</button>'+
+    '<button class="btn btn-main" data-act="licunlimited" data-v="'+id+'">♾️ আনলিমিটেড</button></div>'+
+    '<div class="rowbtns"><button class="btn btn-ghost" data-act="licplus7" data-v="'+id+'">➕ ৭ দিন</button>'+
+    '<button class="btn btn-ghost" data-act="licplus30" data-v="'+id+'">➕ ৩০ দিন</button>'+
+    '<button class="btn btn-ghost" data-act="licminus7" data-v="'+id+'">➖ ৭ দিন</button>'+
+    '<button class="btn btn-ghost" data-act="licminus30" data-v="'+id+'">➖ ৩০ দিন</button></div>'+
+    '<label class="fl">📅 নিজের মতো দিন (০ = এখনই লক)</label>'+
+    '<input id="lic-days-'+id+'" type="number" inputmode="numeric" value="30" min="0" step="1">'+
+    '<div class="rowbtns"><button class="btn btn-green" data-act="licapprove" data-v="'+id+'">✅ এই দিন সেট</button>'+
+    '<button class="btn btn-ghost" data-act="licextend" data-v="'+id+'">➕ বাড়ান</button>'+
+    '<button class="btn btn-ghost" data-act="licreduce" data-v="'+id+'">➖ কমান</button></div>'+
+    '<div class="rowbtns"><button class="btn btn-red" data-act="liczero" data-v="'+id+'">⛔ ০ দিন — এখনই লক</button>'+
+    '<button class="btn btn-red" data-act="licreject" data-v="'+id+'">❌ রিজেক্ট</button>'+
+    '<button class="btn btn-red" data-act="licrevoke" data-v="'+id+'">🚫 বন্ধ</button></div>';
+  return h+'</div>'; }
+function licNormBot(v){ return String(v||"").trim().toLowerCase().replace("https://t.me/","").replace("http://t.me/","").replace("t.me/","").replace("@","").split("/")[0].split("?")[0]; }
+function licAppHash(appName,bot,link,num){
+  var msg="MNAPP1|"+String(appName||"").trim().toLowerCase()+"|"+licNormBot(bot)+"|"+
+    String(link||"").trim().toLowerCase().replace(/\/$/,"")+"|"+String(num||"").replace(/[^0-9+]/g,"");
+  return crypto.subtle.digest("SHA-256",new TextEncoder().encode(msg)).then(function(h){
+    return Array.from(new Uint8Array(h)).map(function(b){return b.toString(16).padStart(2,"0");}).join(""); }); }
+function licIdentityHtml(l){
+  if(l.buyerTg) return '<div class="small">✈️ ক্রেতা: <a href="https://t.me/'+
+    esc(licNormBot(l.buyerTg))+'" target="_blank">@'+esc(licNormBot(l.buyerTg))+'</a></div>';
+  return ''; }
+function adminLicenses(){
+  var all=(S.licenses||[]).filter(function(l){return l.id!=="_signing";})
+    .sort(function(a,b){return (b.createdAt||0)-(a.createdAt||0);});
+  var pend=all.filter(function(l){return l.status==="pending";});
+  var appr=all.filter(function(l){return l.status==="approved";});
+  var other=all.filter(function(l){return l.status!=="pending"&&l.status!=="approved";});
+  var tab=S.licTab==="approved"?"approved":(S.licTab==="other"?"other":"pending");
+  var h='<h2 class="sec">🪪 SMS অ্যাপ লাইসেন্স কন্ট্রোল</h2>'+
+   '<div class="notice">ক্রেতা লাইসেন্স কি কপি করে টেলিগ্রামে পাঠাবে। কি বসিয়ে বা কার্ডে <b>এক ট্যাপেই অ্যাপ্রুভ</b> করুন — অ্যাপ্রুভ হলেই ক্রেতার অ্যাপ নিজে নিজে চালু হবে। ➕/➖ বাটনে মেয়াদ বাড়ানো-কমানোও এক ট্যাপে হবে।</div>'+
+   '<label class="fl">🪪 লাইসেন্স কি (ক্রেতার পাঠানো)</label>'+
+   '<input id="lic-key-input" type="text" placeholder="MN-XXXX-XXXX-XXXX-XXXX" style="text-transform:uppercase">'+
+   '<label class="fl">📅 নিজের মতো দিন (০ = এখনই লক, সেটআপ থাকবে)</label>'+
+   '<input id="lic-days-input" type="number" inputmode="numeric" value="30" min="0" step="1">'+
+   '<div class="rowbtns"><button class="btn btn-green" data-act="licq30input">✅ ৩০ দিন অ্যাপ্রুভ</button>'+
+   '<button class="btn btn-main" data-act="licunlimitedinput">♾️ আনলিমিটেড দিন</button></div>'+
+   '<div class="stats"><div class="stat"><div class="v">'+pend.length+'</div><div class="l">⏳ পেন্ডিং</div></div>'+
+   '<div class="stat"><div class="v">'+appr.length+'</div><div class="l">✅ অ্যাপ্রুভ করা</div></div></div>'+
+   '<div class="rowbtns"><button class="btn '+(tab==="pending"?"btn-main":"btn-ghost")+'" data-act="lictab" data-v="pending">⏳ পেন্ডিং ('+pend.length+')</button>'+
+   '<button class="btn '+(tab==="approved"?"btn-main":"btn-ghost")+'" data-act="lictab" data-v="approved">✅ অ্যাপ্রুভ করা ('+appr.length+')</button>'+
+   '<button class="btn '+(tab==="other"?"btn-main":"btn-ghost")+'" data-act="lictab" data-v="other">❌ রিজেক্ট/বন্ধ ('+other.length+')</button></div>'+
+   '<input id="lic-search" type="search" placeholder="🔎 লাইসেন্স কি দিয়ে সার্চ" oninput="filterLicenses(this.value)" style="margin:6px 0">'+
+   '<div id="lic-list">';
+  var list=tab==="pending"?pend:(tab==="approved"?appr:other);
+  if(!list.length) h+='<div class="empty">এখানে এখন কিছু নেই ভাই।</div>';
+  else h+=list.map(licCard).join("");
+  return h+'</div>'; }
+function filterLicenses(q){ q=String(q||"").toLowerCase();
+  document.querySelectorAll("[data-liccard]").forEach(function(el){
+    el.style.display=el.textContent.toLowerCase().indexOf(q)>=0?"":"none"; }); }
+function licCanonical(key,status,expiresAt,issuedAt,nonce){
+  return "MNLIC1|"+key+"|"+status+"|"+expiresAt+"|"+issuedAt+"|"+nonce; }
+function licSigningKey(){
+  var sk=stockKeyBytes();
+  if(!sk) return Promise.reject(new Error("অ্যাডমিন লিংকের গোপন চাবিটা এই ব্রাউজারে নেই ভাই — চাবিসহ অ্যাডমিন লিংক থেকে খুলুন"));
+  return fsGet(C.licenses,"_signing").then(function(doc){
+    if(!doc||!doc.enc) throw new Error("লাইসেন্স সাইনিং সেটআপ পাওয়া যায়নি");
+    var inp=new Uint8Array(sk.length+18); inp.set(sk,0);
+    inp.set(new TextEncoder().encode("license-signing-v1"),sk.length);
+    return crypto.subtle.digest("SHA-256",inp).then(function(h){
+      return crypto.subtle.importKey("raw",h,{name:"AES-GCM"},false,["decrypt"]);
+    }).then(function(k){
+      return crypto.subtle.decrypt({name:"AES-GCM",iv:b64dec(doc.iv)},k,b64dec(doc.enc));
+    }).then(function(priv){
+      return crypto.subtle.importKey("pkcs8",priv,{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);
+    }); }); }
+function licSignAndSave(key,fields){
+  return licAppHash(fields.appName,fields.botUsername,fields.miniAppLink,fields.payNumber)
+  .then(function(appHash){
+    fields.appHash=appHash; fields.sigVersion=2;
+    return licSigningKey().then(function(pk){
+    var msg="MNLIC2|"+key+"|"+fields.status+"|"+(fields.expiresAt||0)+"|"+fields.issuedAt+"|"+fields.nonce+"|"+appHash;
+    return crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},pk,new TextEncoder().encode(msg));
+  }).then(function(sig){
+    fields.sig=b64enc(sig);
+    return fsPut(C.licenses,key,fields,Object.keys(fields));
+  }); }); }
+function licSet(key,mode,daysOverride,skipConfirm){
+  key=String(key||"").trim().toUpperCase();
+  if(!/^MN-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/.test(key)){
+    toast("লাইসেন্স কিটা ঠিকমতো বসান ভাই (MN-XXXX-XXXX-XXXX-XXXX)"); return; }
+  var daysEl=document.getElementById("lic-days-"+key)||document.getElementById("lic-days-input");
+  var daysRaw=daysOverride!=null?String(daysOverride):(daysEl?String(daysEl.value).trim():"");
+  var days=parseInt(daysRaw,10);
+  if(mode==="zero") days=0;
+  if(mode!=="zero"&&(daysRaw===""||isNaN(days)||days<0)){ toast("দিনের ঘরে ০ বা তার বেশি সংখ্যা বসান ভাই (০ = এখনই মেয়াদ শেষ)"); return; }
+  var cur=(S.licenses||[]).filter(function(l){return l.id===key;})[0]||{};
+  var now=Date.now(), exp=0, status="approved";
+  if(mode==="approve"||mode==="reset"||mode==="zero") exp=now+days*86400000;
+  else if(mode==="unlimited") exp=0;
+  else if(mode==="extend"){ if(cur.status==="approved"&&!cur.expiresAt){ toast("এটা আনলিমিটেড ভাই, বাড়ানোর দরকার নেই — সীমিত করতে দিন বসিয়ে অ্যাপ্রুভ/রিসেট চাপুন"); return; }
+    exp=Math.max(now,cur.expiresAt||now)+days*86400000; }
+  else if(mode==="reduce"){ if(cur.status==="approved"&&!cur.expiresAt){ exp=now+days*86400000; }
+    else exp=Math.max(now,(cur.expiresAt||now)-days*86400000); }
+  else if(mode==="reject") status="rejected";
+  else if(mode==="revoke") status="revoked";
+  if(mode==="approvechange"||mode==="rejectchange"){
+    if(!cur.changeRequest){ toast("বদলের আবেদন নেই ভাই"); return; }
+    if(mode==="rejectchange"){
+      if(!confirm(key+" — বদলের আবেদন বাতিল করবেন? পুরনো অ্যাপেই চালু থাকবে।")) return;
+      fsPut(C.licenses,key,{changeRequest:null,updatedAt:now},["changeRequest","updatedAt"])
+        .then(function(){ reloadAll("✅ বদল বাতিল হয়েছে ভাই"); })
+        .catch(function(e){ toast("হয়নি: "+e.message); });
+      return;
+    }
+    if(!confirm(key+" — নতুন অ্যাপ/বট ("+(cur.changeRequest.appName||"")+" / @"+licNormBot(cur.changeRequest.botUsername)+") তথ্য হিসেবে সেভ করবেন? লাইসেন্স কি একই থাকবে, ওই কি দিয়েই নতুন অ্যাপে কানেক্ট হবে।")) return;
+    var cf={deviceKey:key,status:"approved",expiresAt:cur.expiresAt||0,issuedAt:now,
+      nonce:Math.random().toString(36).slice(2)+now.toString(36),updatedAt:now,
+      appName:cur.changeRequest.appName||"",botUsername:licNormBot(cur.changeRequest.botUsername),
+      miniAppLink:cur.changeRequest.miniAppLink||"",payNumber:cur.changeRequest.payNumber||"",
+      buyerTg:cur.changeRequest.buyerTg||cur.buyerTg||"",changeRequest:null};
+    licSignAndSave(key,cf).then(function(){ S.licTab="approved";
+      reloadAll("✅ নতুন অ্যাপ/বট অনুমোদিত ভাই — ক্রেতার অ্যাপে আনলক হবে"); })
+      .catch(function(e){ toast("হয়নি: "+e.message); });
+    return;
+  }
+  var conf={approve:days===0?key+" — ০ দিন: এখনই মেয়াদ শেষ হয়ে অ্যাপ লক হয়ে যাবে (সেটআপ থাকবে, আবার অ্যাপ্রুভ করলেই খুলবে). করবেন?":key+" — আজ থেকে "+days+" দিনের জন্য অ্যাপ্রুভ/সেট করবেন? (আনলিমিটেড থাকলে সীমিত হয়ে যাবে)",
+    zero:key+" — ০ দিন করে এখনই মেয়াদ শেষ/অ্যাপ লক করবেন? সেটআপ মুছবে না, আবার দিন দিয়ে অ্যাপ্রুভ করলেই খুলবে।",
+    unlimited:key+" — আনলিমিটেড পারমিশন দেবেন?",
+    reset:days===0?key+" — রিসেট করে ০ দিন: এখনই মেয়াদ শেষ/অ্যাপ লক হবে (সেটআপ থাকবে). করবেন?":key+" — রিসেট করে আজ থেকে নতুন "+days+" দিনের মেয়াদ দেবেন? পুরনো মেয়াদ/আনলিমিটেড বাদ যাবে।",
+    extend:key+" — মেয়াদ আরো "+days+" দিন বাড়াবেন?",
+    reduce:(cur.status==="approved"&&!cur.expiresAt)?key+" — আনলিমিটেড শেষ করে আজ থেকে মাত্র "+days+" দিন বাকি রাখবেন?"+(days===0?" অ্যাপ এখনই লক হবে (সেটআপ থাকবে).":""):key+" — মেয়াদ "+days+" দিন কমাবেন? বাকি ০ হলে অ্যাপ এখনই লক হবে (সেটআপ থাকবে).",
+    reject:key+" — রিজেক্ট করবেন? অ্যাপ লক থাকবে।",
+    revoke:key+" — লাইসেন্স বন্ধ করবেন? অ্যাপ আবার লক হয়ে যাবে।"}[mode];
+  if(!confirm(conf)) return;
+  var fields={deviceKey:key,status:status,expiresAt:status==="approved"?exp:0,
+    issuedAt:now,nonce:Math.random().toString(36).slice(2)+now.toString(36),
+    updatedAt:now,appName:cur.appName||"",botUsername:cur.botUsername||"",
+    miniAppLink:cur.miniAppLink||"",payNumber:cur.payNumber||"",buyerTg:cur.buyerTg||""};
+  if(!cur.createdAt) fields.createdAt=now;
+  var done=function(){ S.licTab=status==="approved"?"approved":"other";
+    reloadAll(status==="approved"?(exp<=now?"⛔ মেয়াদ ০ দিন — অ্যাপ লক হয়ে যাবে ভাই, সেটআপ থাকবে":"✅ লাইসেন্স চালু হয়েছে ভাই — ক্রেতার অ্যাপ নিজে খুলবে"):"✅ হয়ে গেছে ভাই"); };
+  if(status==="approved") licSignAndSave(key,fields).then(done)
+    .catch(function(e){ toast("হয়নি: "+e.message); });
+  else { fields.sig=""; fsPut(C.licenses,key,fields,Object.keys(fields)).then(done)
+    .catch(function(e){ toast("হয়নি: "+e.message); }); }
+}
+
+/* ---------- actions ---------- */
+function reloadAll(msg){
+  if(IS_ADMIN&&msg&&/সেভ|যোগ হয়েছে|তৈরি হয়েছে|আপডেট হয়েছে/.test(msg)) requestBackup();
+  return loadAll().then(function(){
+    return IS_ADMIN?fsGet(C.settings,"watcher").then(function(w){
+      S.watcher=w?{alive:(Date.now()-new Date(w.lastBeat).getTime())<180000,lastBeat:w.lastBeat}:null;
+      return fsGet(C.settings,"backupStatus").then(function(bs){ S.backupStatus=bs; });
+    }):Promise.all([refreshMe(),loadMine()]);
+  }).then(function(){ if(IS_ADMIN) publishCatalog(); render(); if(msg) toast(msg); })
+    .catch(function(e){ toast("লোড হয়নি: "+e.message); });
+}
+document.addEventListener("click",function(ev){
+  var el=ev.target.closest("[data-act]");
+  /* অটোপ্লে ব্লক হলে পেজে প্রথম ট্যাপেই ভয়েস বাজবে (সাউন্ড বাটন ছাড়া) */
+  if(!IS_ADMIN&&_vPending&&soundOn()&&_vKey&&
+     !(el&&(el.getAttribute("data-act")==="soundtoggle"||el.getAttribute("data-act")==="voiceplay"||el.getAttribute("data-act")==="nav"))) playVoice(_vKey,true);
+  if(!el) return;
+  var act=el.getAttribute("data-act"), v=el.getAttribute("data-v");
+  if(act==="nav"){ if(S.page==="deposit") captureDepForm(); S.depVideoOn=false; S.depVideoClosed=false; S.page=v; render(); window.scrollTo(0,0);
+    playVoice(v,true);
+    if(!IS_ADMIN&&(v==="history"||v==="profile"||v==="home")){
+      refreshMe().then(function(){
+        if(v==="history"||v==="profile") return loadMine();
+      }).then(function(){ render(); }).catch(function(){});
+      if(Date.now()-_catalogAt>600000)
+        loadCatalog().then(function(){ render(); }).catch(function(){});
+    } }
+  else if(act==="cat"){ S.catFilter=v; render(); playVoice("category",true); }
+  else if(act==="sellcat"){ S.sellCatFilter=v; render(); playVoice("sellcategory",true); }
+  else if(act==="product"){ stopAllVoice(); openProduct(v); }
+  else if(act==="sellproduct"){ stopAllVoice(); openSellProduct(v); }
+  else if(act==="sellqty"){
+    var sp2=buyProductObj();
+    S.sellQty=(v==="all"&&sp2)?sellCanTake(sp2):parseInt(v,10);
+    var qi=document.getElementById("sell-qty"); if(qi) qi.value=S.sellQty;
+    var btns2=document.querySelectorAll("#sell-qty-btns .catbtn");
+    Array.prototype.forEach.call(btns2,function(b){ b.classList.toggle("on",b.getAttribute("data-v")===v); });
+    renderSellFmt(); updateBuyMsg();
+  }
+  else if(act==="sellfmt"){ S.sellFmt=v; renderSellFmt(); updateBuyMsg(); }
+  else if(act==="botinbox"){ openBotInbox(); }
+  else if(act==="sellxlsx"){ downloadSellXlsx(v); }
+  else if(act==="sellresend"){
+    fsPut(C.orders,v,{resendRequested:true,botSent:false},["resendRequested","botSent"])
+      .then(function(){ toast("📩 এক মিনিটের মধ্যে বটের ইনবক্সে আবার পাঠানো হবে"); })
+      .catch(function(e){ toast("হয়নি: "+e.message); });
+  }
+  else if(act==="closemodal"){ closeModal(); }
+  else if(act==="closemodalbg"){ if(ev.target===el) closeModal(); }
+  else if(act==="gotodeposit"){ closeModal(); S.page="deposit"; render(); window.scrollTo(0,0); enterDepositVoice(); }
+  else if(act==="buyopt"){ S.buyOpt=v;
+    document.getElementById("opt-file").classList.toggle("on",v==="file");
+    var oh=document.getElementById("opt-host"); if(oh) oh.classList.toggle("on",v==="host");
+    var hf=document.getElementById("host-form"); if(hf) hf.style.display=(v==="host")?"block":"none";
+    var bb=document.getElementById("buy-btn"); if(bb) bb.textContent=(v==="host")?"🚀 রিকোয়েস্ট পাঠান":"🛒 এখনই কিনুন";
+    var of=document.getElementById("opt-file"); if(of) of.classList.toggle("on",v==="file");
+    updateBuyMsg(); }
+  else if(act==="buyplan"){ S.buyPlanIdx=parseInt(v,10)||0;
+    var _bp=buyProductObj();
+    if(_bp&&S.buyKind==="sell"){ /* qty বাটনের দাম নতুন রেটে বদলাও */
+      var _stock=sellTotalStock(_bp),_can=sellCanTake(_bp),_min=sellMinQty(_bp);
+      var _qb=document.getElementById("sell-qty-btns");
+      if(_qb){ _qb.innerHTML=[1,2,5,10,20,50].filter(function(q){return q>=_min&&q<=_can;}).map(function(q){
+          return '<button class="catbtn'+(S.sellQty===q?" on":"")+'" data-act="sellqty" data-v="'+q+'">'+q+' পিস — '+taka(sellRate(_bp)*q)+'</button>';}).join("")+
+        (_can>_min?'<button class="catbtn" data-act="sellqty" data-v="all">💎 যত পিস নিতে পারব সব ('+_can+' পিস) — '+taka(sellRate(_bp)*_can)+'</button>':""); }
+      renderSellFmt();
+    }
+    updateBuyMsg(); }
+  else if(act==="addplanrow"){ var _w=document.getElementById(v+"-plans");
+    if(_w){ var _d=document.createElement("div"); _d.innerHTML=planRowHtml(v,"",""); _w.appendChild(_d.firstChild);
+      var _inp=_w.querySelector(".planeditrow:last-child .plan-label"); if(_inp)_inp.focus(); } }
+  else if(act==="delplanrow"){ var _r=el.closest(".planeditrow"); if(_r)_r.remove(); }
+  else if(act==="addbuyerfield"){
+    var _parts=String(v).split(":"), _pfx=_parts[0], _key=_parts[1];
+    var _wrap=document.getElementById(_pfx+"-buyerfields"); if(!_wrap) return;
+    var _f=null;
+    if(_key==="custom"){
+      var _ci=document.getElementById(_pfx+"-bf-custom");
+      var _lab=_ci?_ci.value.trim():"";
+      if(!_lab){ toast("ডিটেইলসের নামটা লিখুন ভাই — যেমন: ফোন নম্বর"); if(_ci)_ci.focus(); return; }
+      _f={key:"custom",label:_lab}; if(_ci)_ci.value="";
+    } else { var _pr=buyerFieldPreset(_key); if(_pr) _f={key:_pr.key,label:_pr.label}; }
+    if(!_f) return;
+    var _d2=document.createElement("div");
+    _d2.innerHTML=buyerFieldRowHtml(_pfx,_f,_wrap.querySelectorAll(".bfrow").length);
+    _wrap.appendChild(_d2.firstChild); renumberBuyerFields(_pfx);
+    toast("✅ "+bnSerial(_wrap.querySelectorAll(".bfrow").length-1)+" ডিটেইলস যোগ হয়েছে: "+_f.label);
+  }
+  else if(act==="delbuyerfield"){ var _br=el.closest(".bfrow"); if(_br){ _br.remove(); renumberBuyerFields(v); } }
+  else if(act==="buy"){ doBuy(v); }
+  else if(act==="apitoggle"){ if(S.apiApp&&(S.apiApp.status==="approved"||S.apiApp.status==="suspended")) S.apiHidden=!S.apiHidden; else S.apiOpen=!S.apiOpen; render(); }
+  else if(act==="apitab"){ S.apiAdminTab=v; render(); }
+  else if(act==="apisubmit"){ submitApiApplication(); }
+  else if(act==="apidocdl"){ downloadApiDocs(); }
+  else if(act==="apidoccopy"){ if(S.apiApp&&(S.apiApp.status==="approved"||S.apiApp.status==="suspended")) copyTextValue(apiDocsText(),"📋 ডকুমেন্ট কপি হয়েছে"); else toast("অ্যাপ্রুভ হলেই ডকুমেন্ট পাবেন ভাই"); }
+  else if(act==="apireveal"){ S.apiKeyError=""; startApiReveal(false); }
+  else if(act==="apireset"){ resetOwnApiKey(); }
+  else if(act==="apicopykey"){ var _pk=apiCachedKey(S.apiApp||{}); if(_pk) copyTextValue(_pk,"📋 API key কপি হয়েছে"); else toast("API key আসছে — একটু অপেক্ষা করুন ভাই"); }
+  else if(act==="apiapprove"||act==="apireject"||act==="apisuspend"||act==="apirevoke"||act==="apiregen"||act==="apireconfirm"){ apiAdminAction(act,v); }
+  else if(act==="download"){ downloadFile(v); }
+  else if(act==="paymethod"){ var _da=document.getElementById("dep-amount"),_dt=document.getElementById("dep-txn");
+    if(_da) S.depAmount=_da.value; if(_dt) S.depTxn=_dt.value;
+    var _pm=S.payments.filter(function(m){return m.id===v;})[0];
+    if(_pm&&payState(_pm)==="tempoff"){ S.depClosedId=v; render(); toast(payClosedText(_pm)); return; }
+    S.depClosedId=""; S.depMethod=v; render();
+    var _df=document.getElementById("dep-form");
+    if(_df) setTimeout(function(){ _df.scrollIntoView({behavior:"smooth",block:"start"}); },60); }
+  else if(act==="copy"){
+    var done=function(){ toast("✅ কপি হয়েছে"); };
+    if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(v).then(done).catch(function(){ fallbackCopy(v); done(); });
+    else { fallbackCopy(v); done(); }
+  }
+  else if(act==="depsubmit"){ submitDeposit(); }
+  else if(act==="openorder"){ S.openOrderId=(S.openOrderId===v?null:v); render(); }
+  else if(act==="adminpage"){ S.adminPage=v; S.tmpImage=""; S.tmpLogo=""; render(); window.scrollTo(0,0); reloadAll(); }
+  else if(act==="userdetail"){ S.adminUserId=v; S.adminPage="user-detail"; render(); window.scrollTo(0,0); reloadAll(); }
+  else if(act==="histsearch"){
+    var hq=document.getElementById("hist-q");
+    S.histQuery=hq?hq.value.trim():""; S.histUserId=null;
+    loadHistProducts(histUser()); render(); window.scrollTo(0,0); }
+  else if(act==="histuser"){
+    S.histUserId=v; S.adminPage="userhistory";
+    loadHistProducts(histUser()); render(); window.scrollTo(0,0); reloadAll().then(function(){ loadHistProducts(histUser()); }); }
+  else if(act==="histcopyorder"){
+    var ho=S.orders.filter(function(x){return x.id===v;})[0];
+    var hlines=ho?histOrderLines(ho):[];
+    if(hlines.length){
+      var htxt=hlines.join("\n"), hdone=function(){ toast("✅ সব প্রোডাক্ট কপি হয়েছে"); };
+      if(navigator.clipboard&&navigator.clipboard.writeText)
+        navigator.clipboard.writeText(htxt).then(hdone).catch(function(){ fallbackCopy(htxt); hdone(); });
+      else { fallbackCopy(htxt); hdone(); }
+    } else toast("এই অর্ডারে কপি করার মতো প্রোডাক্ট নেই ভাই");
+  }
+  else if(act==="histcopyall"){
+    var hu=histUser(), atxt=hu?histAllProductsText(hu):"";
+    if(atxt){
+      var adone=function(){ toast("✅ সব প্রোডাক্ট কপি হয়েছে"); };
+      if(navigator.clipboard&&navigator.clipboard.writeText)
+        navigator.clipboard.writeText(atxt).then(adone).catch(function(){ fallbackCopy(atxt); adone(); });
+      else { fallbackCopy(atxt); adone(); }
+    } else toast("কপি করার মতো প্রোডাক্ট নেই ভাই");
+  }
+  else if(act==="histfile"){ var fu=histUser(); if(fu) downloadUserHistoryFile(fu); }
+  else if(act==="senddirect"){ queueMessage("direct",v); }
+  else if(act==="sendbroadcast"){ queueMessage("broadcast",""); }
+  else if(act==="lictab"){ S.licTab=v; render(); }
+  else if(act==="licapprove"){ licSet(v,"approve"); }
+  else if(act==="licunlimited"){ licSet(v,"unlimited",0,true); }
+  else if(act==="licextend"){ licSet(v,"extend"); }
+  else if(act==="licreset"){ licSet(v,"reset"); }
+  else if(act==="licreduce"){ licSet(v,"reduce"); }
+  else if(act==="liczero"){ licSet(v,"zero"); }
+  else if(act==="licreject"){ licSet(v,"reject"); }
+  else if(act==="licapprovechange"){ licSet(v,"approvechange"); }
+  else if(act==="licrejectchange"){ licSet(v,"rejectchange"); }
+  else if(act==="licrevoke"){ licSet(v,"revoke"); }
+  else if(act==="licq30"){ licSet(v,"approve",30,true); }
+  else if(act==="licplus7"){ licSet(v,"extend",7,true); }
+  else if(act==="licplus30"){ licSet(v,"extend",30,true); }
+  else if(act==="licminus7"){ licSet(v,"reduce",7,true); }
+  else if(act==="licminus30"){ licSet(v,"reduce",30,true); }
+  else if(act==="licapproveinput"){ licSet((document.getElementById("lic-key-input")||{}).value,"approve"); }
+  else if(act==="licq30input"){ licSet((document.getElementById("lic-key-input")||{}).value,"approve",30,true); }
+  else if(act==="licunlimitedinput"){ licSet((document.getElementById("lic-key-input")||{}).value,"unlimited",0,true); }
+  else if(act==="reload"){ reloadAll("✅ রিফ্রেশ হয়েছে"); }
+  else if(act==="depapprove"||act==="depreject"){ decideDeposit(v,act==="depapprove"); }
+  else if(act==="backupnow"){
+    requestBackup();
+    toast("🛡️ ব্যাকআপের অনুরোধ গেছে ভাই — ৫ মিনিটের মধ্যে পূর্ণ ব্যাকআপ হয়ে যাবে, প্রাইভেট চ্যানেলেও ফাইল যাবে");
+  }
+  else if(act==="backupdownload"){
+    var data={exportedAt:new Date().toISOString(),settings:S.settings,
+      payments:S.payments,cats:S.cats,products:S.products,
+      sellCats:S.sellCats,sellProducts:S.sellProducts,
+      users:S.users,deposits:S.deposits,orders:S.orders};
+    var blob=new Blob([JSON.stringify(data)],{type:"application/json"});
+    var a=document.createElement("a");
+    a.href=URL.createObjectURL(blob);
+    a.download="devstore-backup-"+new Date().toISOString().slice(0,10)+".json";
+    document.body.appendChild(a); a.click(); a.remove();
+    toast("⬇️ ব্যাকআপ ফাইল ডাউনলোড হচ্ছে ভাই");
+  }
+  else if(act==="toggleauto"){
+    var newAuto=!S.settings.autoDeposit;
+    fsPut(C.settings,"main",{autoDeposit:newAuto},["autoDeposit"]).then(function(){
+      return fsGet(C.settings,"main");
+    }).then(function(st){
+      S.settings.autoDeposit=!!(st&&st.autoDeposit);
+      render();
+      toast(S.settings.autoDeposit?"🟢 অটো ডিপোজিট অন হয়েছে":"🔴 অটো ডিপোজিট অফ হয়েছে");
+    }).catch(function(e){ toast("সেভ হয়নি: "+errText(e)); });
+  }
+  else if(act==="savedepcontrols"){
+    fsPut(C.settings,"main",{depositOn:document.getElementById("dep-on").checked,
+      autoDeposit:!!S.settings.autoDeposit},["depositOn","autoDeposit"])
+      .then(function(){ reloadAll("✅ ডিপোজিট সেটিংস সেভ হয়েছে"); })
+      .catch(function(e){ toast("সেভ হয়নি: "+errText(e)); });
+  }
+  else if(act==="newproduct"){ S.editId=null; S.tmpImage=""; S.adminPage="product-edit"; render(); bindProductInputs(); }
+  else if(act==="editproduct"){ S.editId=v; S.tmpImage=""; S.adminPage="product-edit"; render(); bindProductInputs(); }
+  else if(act==="saveproduct"){ saveProduct(); }
+  else if(act==="delproduct"){
+    if(confirm("প্রোডাক্টটা মুছে ফেলবেন?")) fsDelete(C.products,v).then(function(){ return fsDelete(C.files,v).catch(function(){}); })
+      .then(function(){ S.adminPage="products"; reloadAll("🗑 মুছে ফেলা হয়েছে"); });
+  }
+  else if(act==="addcat"){
+    var cn=document.getElementById("cat-name").value.trim();
+    var ci=document.getElementById("cat-icon").value.trim()||CAT_ICONS[cn]||"📦";
+    if(!cn){ toast("ক্যাটাগরির নাম লিখুন"); return; }
+    fsPut(C.cats,uid2("cat"),{name:cn,icon:ci,active:true,sort:S.cats.length+1})
+      .then(function(){ S.showMainCat=false; reloadAll("✅ মূল ক্যাটাগরি তৈরি হয়েছে — এখন ওই ক্যাটাগরির নিচের সবুজ বাটন দিয়ে আন্ডারে প্রোডাক্ট যোগ করুন"); });
+  }
+  else if(act==="renamecat"){
+    var rc2=S.cats.filter(function(x){return x.id===v;})[0];
+    var nn2=prompt("ক্যাটাগরির নতুন নাম লিখুন",rc2?rc2.name:"");
+    if(nn2&&nn2.trim()) fsPut(C.cats,v,{name:nn2.trim()},["name"]).then(function(){ reloadAll("✅ নাম বদলে গেছে"); });
+  }
+  else if(act==="togglecat"){
+    var c=S.cats.filter(function(x){return x.id===v;})[0];
+    fsPut(C.cats,v,{active:c.active===false},["active"]).then(function(){ reloadAll(); });
+  }
+  else if(act==="delcat"){
+    if(confirm("ক্যাটাগরিটা মুছবেন?")) fsDelete(C.cats,v).then(function(){ reloadAll("🗑 মুছে ফেলা হয়েছে"); });
+  }
+  else if(act==="savepay"){ savePayment(v); }
+  else if(act==="savelive"){
+    var ord=S.orders.filter(function(x){return x.id===v;})[0];
+    if(!ord){ toast("অর্ডারটা পাওয়া যাচ্ছে না ভাই, রিফ্রেশ করে আবার চেষ্টা করুন"); return; }
+    var ty3=orderType(ord), needLink3=deliveryNeedsLink(ty3);
+    var dmsg=document.getElementById("live-msg-"+v).value.trim();
+    var ulink=document.getElementById("live-user-"+v).value.trim();
+    var alink=document.getElementById("live-admin-"+v).value.trim();
+    if(needLink3&&!ulink){ toast("👥 ইউজার লিংকটা অবশ্যই বসাতে হবে ভাই"); document.getElementById("live-user-"+v).focus(); return; }
+    if(!needLink3&&!dmsg){ toast("✉️ ডেলিভারি মেসেজটা লিখতে হবে ভাই — এই মেসেজটাই ক্রেতা দেখবে"); document.getElementById("live-msg-"+v).focus(); return; }
+    var wasDone=(ord.status==="done"||ord.status==="delivered");
+    fsPut(C.orders,v,{userLink:ulink,adminLink:alink,liveLink:ulink,deliveryMsg:dmsg,status:"done",
+          deliveredAt:ord.deliveredAt||new Date().toISOString()},
+          ["userLink","adminLink","liveLink","deliveryMsg","status","deliveredAt"])
+      .then(function(){ reloadAll(wasDone?"✅ ডেলিভারি আপডেট হয়েছে, ক্রেতা হিস্ট্রিতে দেখতে পাবে":"✅ ডেলিভারি হয়ে গেছে, ক্রেতা হিস্ট্রিতে দেখতে পাবে"); })
+      .catch(function(e){ toast("পাঠানো যায়নি: "+e.message); });
+  }
+  else if(act==="hostreject"){
+    var hord=S.orders.filter(function(x){return x.id===v;})[0];
+    if(!hord){ toast("অর্ডার পাওয়া যাচ্ছে না, রিফ্রেশ করুন"); return; }
+    var hreason=prompt("❌ হোস্ট রিকোয়েস্টটা কেন বাতিল করছেন, কারণটা লিখুন। কারণটা ক্রেতা দেখবে আর টাকা ফেরত যাবে।","");
+    if(hreason===null) return;
+    toast("⏳ বাতিল হচ্ছে...");
+    fsGet(C.orders,v).then(function(fresh){
+      if(!fresh||fresh.status!=="pending-live") throw new Error("এই রিকোয়েস্টের সিদ্ধান্ত আগেই হয়েছে");
+      return fsPut(C.orders,v,{status:"rejected",deliveryMsg:hreason.trim()||"অ্যাডমিন বাতিল করেছেন"},
+          ["status","deliveryMsg"],fresh._ut).then(function(){
+        return changeBalance(fresh.uid,Number(fresh.price||0),true,"refund-host-reject",v);
+      });
+    }).then(function(){ reloadAll("❌ রিকোয়েস্ট বাতিল, টাকা ক্রেতার ব্যালেন্সে ফিরত দেওয়া হয়েছে"); })
+      .catch(function(e){ toast("বাতিল হয়নি: "+e.message); });
+  }
+  else if(act==="baladd"||act==="balsub"){
+    var amt=parseFloat(document.getElementById("bal-"+v).value);
+    if(!amt||amt<=0){ toast("টাকার পরিমাণ লিখুন"); return; }
+    if(!confirm((act==="baladd"?"ব্যালেন্সে যোগ করবেন ":"ব্যালেন্স থেকে কেটে নেবেন ")+taka(amt)+"?")) return;
+    changeBalance(v,act==="baladd"?amt:-amt,false,act==="baladd"?"admin-add":"admin-deduct","admin-panel")
+      .then(function(){ reloadAll("✅ ব্যালেন্স আপডেট হয়েছে, হিসাবেও লেখা থাকলো"); })
+      .catch(function(e){ toast(/ব্যালেন্স কম/.test(e.message||"")?"ইউজারের ব্যালেন্সে এত টাকা নেই, কাটা যাবে না":e.message); });
+  }
+  else if(act==="toggleban"){
+    var u=S.users.filter(function(x){return x.id===v;})[0];
+    fsPut(C.users,v,{banned:!u.banned},["banned"]).then(function(){ reloadAll(); });
+  }
+  else if(act==="voiceplay"){ if(S.page==="deposit") captureDepForm(); toggleVoice(v); }
+  else if(act==="soundtoggle"){
+    if(soundOn()){ setSound(false); stopAllVoice(); render(); toast("🔇 সাউন্ড বন্ধ করা হয়েছে"); }
+    else{ setSound(true); render(); toast("🔊 সাউন্ড চালু করা হয়েছে");
+      playVoice(VOICE_FILES[S.page]?S.page:"home",true); }
+  }
+  else if(act==="toggleoldhist"){ S.showOldHist=!S.showOldHist; render(); }
+  else if(act==="toggleadminoldhist"){ S.showAdminOldHist=!S.showAdminOldHist; render(); }
+  else if(act==="histdel"){
+    var hdItem=(S.myDeposits||[]).concat(S.myOrders||[]).filter(function(x){return x.id===v;})[0];
+    if(hdItem&&(isPendingDep(hdItem)||isPendingOrder(hdItem))){ toast("⏳ চলমান/পেন্ডিং ডিলিট করা যাবে না — শুধু পুরাতন হিস্ট্রি ডিলিট করা যায়"); return; }
+    if(!confirm("এই হিস্ট্রিটা মুছে ফেলবেন?\nআপনার ব্যালেন্সে কোনো বদল হবে না।")) return;
+    var ids=hiddenHistIds().slice(); if(ids.indexOf(v)<0) ids.push(v);
+    saveHiddenHist(ids).then(function(){ render(); toast("🗑 হিস্ট্রি মুছে ফেলা হয়েছে"); })
+      .catch(function(e){ toast("মোছা যায়নি: "+e.message); });
+  }
+  else if(act==="histdelall"){
+    if(!confirm("পুরাতন হিস্ট্রি সব একসঙ্গে ডিলিট করবেন?\nশুধু পুরাতন হিস্ট্রি এই পেজ থেকে মুছে যাবে — চলমান/পেন্ডিং ডিলিট হবে না।\nআপনার ব্যালেন্সে কোনো বদল হবে না।")) return;
+    if(!confirm("নিশ্চিত তো ভাই? পুরাতন হিস্ট্রি সব ডিলিট হয়ে যাবে।")) return;
+    var all=hiddenHistIds().slice();
+    (S.myDeposits||[]).filter(function(d){return !isPendingDep(d);})
+      .concat((S.myOrders||[]).filter(function(o){return !isPendingOrder(o)&&o.id!==latestConfirmedOrderId(visibleOrders());}))
+      .forEach(function(x){ if(all.indexOf(x.id)<0) all.push(x.id); });
+    saveHiddenHist(all).then(function(){ render(); toast("🗑 পুরাতন হিস্ট্রি সব ডিলিট হয়েছে"); })
+      .catch(function(e){ toast("মোছা যায়নি: "+e.message); });
+  }
+  else if(act==="admindel"){
+    var parts=String(v).split(":"), kind=parts[0], did=parts.slice(1).join(":");
+    var adItem=(kind==="dep"?S.deposits:S.orders).filter(function(x){return x.id===did;})[0];
+    if(adItem&&(isPendingDep(adItem)||isPendingOrder(adItem))){ toast("⏳ চলমান/পেন্ডিং ডিলিট করা যাবে না — শুধু পুরাতন হিস্ট্রি ডিলিট করা যায়"); return; }
+    if(!confirm("এই "+(kind==="dep"?"ডিপোজিট":"অর্ডার")+" হিস্ট্রিটা মুছে ফেলবেন?\nকোনো ইউজারের ব্যালেন্স বদলাবে না, টাকাও ফেরত যাবে না।")) return;
+    fsDelete(kind==="dep"?C.deposits:C.orders,did)
+      .then(function(){ reloadAll("🗑 হিস্ট্রি মুছে ফেলা হয়েছে"); })
+      .catch(function(e){ toast("মোছা যায়নি: "+e.message); });
+  }
+  else if(act==="admindelall"){
+    if(!confirm("⚠️ পুরাতন হিস্ট্রি সব একসঙ্গে ডিলিট করবেন?\nশুধু পুরাতন ডিপোজিট আর অর্ডার হিস্ট্রি মুছে যাবে — চলমান/পেন্ডিং কখনোই ডিলিট হবে না।\nইউজারদের ব্যালেন্স, প্রোডাক্ট আর সেটিংস বদলাবে না।")) return;
+    if(!confirm("একদম নিশ্চিত তো ভাই? পুরাতন হিস্ট্রি সব ডিলিট হয়ে যাবে, ফেরত আনা যাবে না।")) return;
+    toast("⏳ সব হিস্ট্রি ডিলিট হচ্ছে...");
+    var dels=S.deposits.filter(function(d){return !isPendingDep(d);}).map(function(d){return fsDelete(C.deposits,d.id);})
+      .concat(S.orders.filter(function(o){return !isPendingOrder(o);}).map(function(o){return fsDelete(C.orders,o.id);}));
+    Promise.all(dels).then(function(){ reloadAll("🗑 পুরাতন হিস্ট্রি সব ডিলিট হয়েছে"); })
+      .catch(function(e){ toast("সব মোছা যায়নি: "+e.message); reloadAll(); });
+  }
+  else if(act==="showmaincat"){
+    S.showMainCat=!S.showMainCat; render();
+    var mci=document.getElementById("sellcat-name"); if(mci) mci.focus();
+  }
+  else if(act==="addsellcat"){
+    var scn=document.getElementById("sellcat-name").value.trim();
+    var sci=document.getElementById("sellcat-icon").value.trim()||"🛍️";
+    if(!scn){ toast("ক্যাটাগরির নাম লিখুন"); return; }
+    fsPut(C.sellcats,uid2("sellcat"),{name:scn,icon:sci,active:true,sort:S.sellCats.length+1})
+      .then(function(){ reloadAll("✅ ক্যাটাগরি যোগ হয়েছে"); });
+  }
+  else if(act==="togglesellcat"){
+    var sc=S.sellCats.filter(function(x){return x.id===v;})[0];
+    fsPut(C.sellcats,v,{active:sc.active===false},["active"]).then(function(){ reloadAll(); });
+  }
+  else if(act==="delsellcat"){
+    if(S.sellProducts.some(function(p){return p.categoryId===v;})){ toast("এই ক্যাটাগরিতে প্রোডাক্ট আছে, আগে প্রোডাক্টগুলো সরান/মুছুন"); return; }
+    if(confirm("ক্যাটাগরিটা মুছবেন?")) fsDelete(C.sellcats,v).then(function(){ reloadAll("🗑 মুছে ফেলা হয়েছে"); });
+  }
+  else if(act==="newsellproduct"){
+    var parts=String(v||"auto").split(":");
+    S.sellNewMode=parts[0]==="manual"?"manual":"auto";
+    S.sellNewCat=parts[1]||"";
+    S.sellEditId=null; S.tmpImage=""; S.adminPage="sell-edit"; render();
+    if(parts[0]==="days") toast("⏳ দিন হিসেবে সেল — নাম, রেট আর কতদিন ব্যবহার করা যাবে বসান");
+  }
+  else if(act==="renamesellcat"){
+    var rc=S.sellCats.filter(function(x){return x.id===v;})[0];
+    var nn=prompt("মূল ক্যাটাগরির নতুন নাম লিখুন",rc?rc.name:"");
+    if(nn&&nn.trim()) fsPut(C.sellcats,v,{name:nn.trim()},["name"]).then(function(){ reloadAll("✅ নাম বদলে গেছে"); });
+  }
+  else if(act==="savesellsettings"){
+    var mq=Math.max(1,parseInt(document.getElementById("sell-set-minqty").value,10)||1);
+    fsPut(C.settings,"main",{sellMinQty:mq},["sellMinQty"])
+      .then(function(){ reloadAll("✅ সেল সেটিংস সেভ হয়েছে"); })
+      .catch(function(e){ toast("সেভ হয়নি: "+errText(e)); });
+  }
+  else if(act==="clearallsellstock"){
+    if(!confirm("⚠️ সব সেল প্রোডাক্টের সব স্টক (শিট + ম্যানুয়াল সংখ্যা) মুছে যাবে। সত্যিই মুছবেন?")) return;
+    if(!confirm("একদম নিশ্চিত তো ভাই?")) return;
+    fsList(C.sellstock).then(function(chunks){
+      return Promise.all(chunks.map(function(ch){ return fsDelete(C.sellstock,ch.id); }));
+    }).then(function(){
+      return Promise.all(S.sellProducts.map(function(pr){
+        return fsPut(C.sellproducts,pr.id,{stockCount:0,manualStock:0},["stockCount","manualStock"]); }));
+    }).then(function(){ reloadAll("🗑 সব সেল স্টক মুছে ফেলা হয়েছে"); })
+      .catch(function(e){ toast("মোছা যায়নি: "+e.message); });
+  }
+  else if(act==="manualsell"){
+    var who=document.getElementById("ms-user").value.trim().replace(/^@/,"");
+    var mprice=parseFloat(document.getElementById("ms-price").value)||0;
+    var mlines=parseStockText(document.getElementById("ms-text").value,false);
+    if(!who){ toast("কাস্টমারের আইডি/@ইউজারনেম লিখুন"); return; }
+    if(!mlines.length){ toast("অ্যাকাউন্টটা লিখুন — প্রতি লাইনে এক পিস"); return; }
+    var target=S.users.filter(function(u){
+      return String(u.tgId||"")===who||String(u.username||"").toLowerCase()===who.toLowerCase()
+        ||String(u.name||"").toLowerCase()===who.toLowerCase()||u.id===who; })[0];
+    if(!target){ toast("এই কাস্টমারকে পাওয়া যায়নি — আগে তাকে বট দিয়ে স্টোরে ঢুকতে বলুন"); return; }
+    if(mprice>0&&Number(target.balance||0)<mprice){ toast("কাস্টমারের ব্যালেন্স কম আছে ("+taka(target.balance)+")"); return; }
+    if(!confirm("🤝 "+(target.name||who)+" কে "+mlines.length+" পিস পাঠাবেন? দাম: "+taka(mprice)+(mprice>0?" (ব্যালেন্স থেকে কাটবে)":" (বাইরে টাকা নেওয়া)"))) return;
+    toast("⏳ পাঠানো হচ্ছে...");
+    var deduct=mprice>0?changeBalance(target.id,-mprice,false,"manual-sell",oid2):Promise.resolve(target.balance);
+    deduct.then(function(){
+      return encryptPieces(mlines).then(function(enc){
+        var oid2=uid2("ord");
+        return fsPut(C.orders,oid2,{ uid:target.id, userName:target.name||"", tgId:target.tgId||"",
+          productId:"", title:"🤝 ম্যানুয়ালি সেল", option:"manual-sell", kind:"sell",
+          qty:mlines.length, unitPrice:mlines.length?Math.round(mprice/mlines.length*100)/100:0,
+          price:mprice, deliveryFmt:"text", status:"delivered", buyerInfo:[], buyerDocs:[],
+          groupNotified:true, deliveryText:target.tgId?"":mlines.join("\n"),
+          deliveryItems:[], deliveryItemsEnc:enc, botSent:false,
+          liveLink:"", userLink:"", adminLink:"", deliveryMsg:"", ptype:"other",
+          createdAt:new Date().toISOString() });
+      });
+    }).then(function(){ reloadAll("✅ পাঠিয়ে দেওয়া হয়েছে — এক মিনিটের মধ্যে কাস্টমারের বট ইনবক্সে পৌঁছাবে"); })
+      .catch(function(e){ toast("পাঠানো যায়নি: "+e.message); });
+  }
+  else if(act==="selldeliver"){
+    var dord=S.orders.filter(function(x){return x.id===v;})[0];
+    if(!dord){ toast("অর্ডার পাওয়া যাচ্ছে না, রিফ্রেশ করুন"); return; }
+    var dfileEl=document.getElementById("sell-deliver-file-"+v);
+    var dfile=dfileEl&&dfileEl.files&&dfileEl.files[0];
+    var dlines=parseStockText(document.getElementById("sell-deliver-"+v).value,false);
+    if(!dfile&&!dlines.length){ toast("টেক্সট লিখুন অথবা গুগল শিট ফাইল বাছুন — যেটা খুশি"); return; }
+    if(dfile&&dfile.size>MAX_FILE_BYTES){ toast("ফাইলটা ১০MB-এর বেশি, ছোট ফাইল দিন"); return; }
+    toast("⏳ ডেলিভারি পাঠানো হচ্ছে...");
+    var dstep=dfile?uploadFileChunked("ordfile_"+v,dfile).then(function(){
+        return fsPut(C.orders,v,{status:"delivered",deliveryFmt:"sheet",deliveryFileId:"ordfile_"+v,
+          deliveryItemsEnc:[],deliveryItems:[],deliveryText:"",botSent:false,deliveredAt:new Date().toISOString()},
+          ["status","deliveryFmt","deliveryFileId","deliveryItemsEnc","deliveryItems","deliveryText","botSent","deliveredAt"]);
+      })
+      :encryptPieces(dlines).then(function(enc){
+        return fsPut(C.orders,v,{status:"delivered",deliveryFmt:"text",deliveryItemsEnc:enc,deliveryItems:[],
+          deliveryText:dord.tgId?"":dlines.join("\n"),botSent:false,deliveredAt:new Date().toISOString()},
+          ["status","deliveryFmt","deliveryItemsEnc","deliveryItems","deliveryText","botSent","deliveredAt"]);
+      });
+    dstep.then(function(){ S.openOrderId=null; reloadAll("✅ ডেলিভারি হয়ে গেছে — এক মিনিটের মধ্যে ক্রেতার বট ইনবক্সে পৌঁছাবে"); })
+      .catch(function(e){ toast("পাঠানো যায়নি: "+e.message); });
+  }
+  else if(act==="sellreject"){
+    var rord=S.orders.filter(function(x){return x.id===v;})[0];
+    if(!rord){ toast("অর্ডার পাওয়া যাচ্ছে না, রিফ্রেশ করুন"); return; }
+    var reason=prompt("❌ অর্ডারটা কেন বাতিল করছেন, কারণটা লিখুন। কারণটা ক্রেতা দেখবে আর টাকা ফেরত যাবে।","");
+    if(reason===null) return;
+    toast("⏳ বাতিল হচ্ছে...");
+    fsGet(C.orders,v).then(function(fresh){
+      if(!fresh||isPendingOrder(fresh)===false) throw new Error("এই অর্ডারের সিদ্ধান্ত আগেই হয়েছে");
+      return fsPut(C.orders,v,{status:"rejected",deliveryMsg:reason.trim()||"অ্যাডমিন বাতিল করেছেন"},
+          ["status","deliveryMsg"],fresh._ut).then(function(){
+        var restore=!fresh.productId?Promise.resolve()
+          :(fresh.planStockUsed?adjustPlanStock(C.sellproducts,fresh.productId,fresh.planIdx,fresh.planLabel,Number(fresh.qty||0)):Promise.resolve())
+            .then(function(){ return fresh.option==="manual"?adjustManualStock(fresh.productId,Number(fresh.qty||0)):null; });
+        return restore.then(function(){
+          return changeBalance(fresh.uid,Number(fresh.price||0),true,"refund-manual-reject",v);
+        });
+      });
+    }).then(function(){ reloadAll("❌ অর্ডার বাতিল, টাকা ক্রেতার ব্যালেন্সে ফিরত দেওয়া হয়েছে"); })
+      .catch(function(e){ toast("বাতিল হয়নি: "+e.message); });
+  }
+  else if(act==="setmanualstock"||act==="addmanualstock"){
+    var cnt=parseInt(document.getElementById("stock-manual-count").value,10);
+    if(isNaN(cnt)||cnt<0){ toast("স্টক সংখ্যা লিখুন"); return; }
+    var pr2=S.sellProducts.filter(function(x){return x.id===v;})[0];
+    var nv=act==="addmanualstock"?Number(pr2?pr2.manualStock||0:0)+cnt:cnt;
+    fsPut(C.sellproducts,v,{manualStock:nv,mode:"manual"},["manualStock","mode"])
+      .then(function(){ reloadAll("✅ ম্যানুয়াল স্টক এখন "+nv+" পিস"); setTimeout(loadSellStockPieces,600); })
+      .catch(function(e){ toast("হয়নি: "+e.message); });
+  }
+  else if(act==="togglesellmode"){
+    var pr3=S.sellProducts.filter(function(x){return x.id===v;})[0];
+    if(!pr3) return;
+    var nm=pr3.mode==="manual"?"auto":"manual";
+    var patch={mode:nm}; /* ম্যানুয়াল পুল আলাদা — শিট সংখ্যা কপি করলে ডাবল হিসাব হয়, তাই নয় */
+    fsPut(C.sellproducts,v,patch,Object.keys(patch))
+      .then(function(){ reloadAll(nm==="manual"?"🟣🤝 এখন ম্যানুয়ালি হাতে সেল":"🟢⚡ এখন অটোমেটিক সেল");
+        setTimeout(loadSellStockPieces,600); })
+      .catch(function(e){ toast("হয়নি: "+e.message); });
+  }
+  else if(act==="editsellproduct"){ S.sellEditId=v; S.tmpImage=""; S.adminPage="sell-edit"; render(); }
+  else if(act==="savesellproduct"){ saveSellProduct(); }
+  else if(act==="delsellproduct"){
+    if(confirm("প্রোডাক্টটা মুছে ফেলবেন? এর সব স্টকও মুছে যাবে।"))
+      fsQuery(C.sellstock,"productId",v).then(function(chunks){
+        return Promise.all(chunks.map(function(ch){ return fsDelete(C.sellstock,ch.id); }));
+      }).then(function(){ return fsDelete(C.sellproducts,v); })
+        .then(function(){ S.adminPage="products"; reloadAll("🗑 মুছে ফেলা হয়েছে"); })
+        .catch(function(e){ toast("মোছা যায়নি: "+e.message); });
+  }
+  else if(act==="sellstock"){ S.sellStockFor=v; S.sellStockPieces=null; S.stockSheetOpen=false; S.stockSheetRows=null; S.adminPage="sell-stock"; render(); window.scrollTo(0,0); loadSellStockPieces(); }
+  else if(act==="stocksheetopen"){
+    S.stockSheetOpen=!S.stockSheetOpen;
+    if(S.stockSheetOpen&&!S.sellStockPieces) loadSellStockPieces();
+    render();
+    if(S.stockSheetOpen) setTimeout(function(){ var g=document.getElementById("stock-sheet-grid");
+      if(g) g.scrollIntoView({behavior:"smooth",block:"start"}); },60);
+  }
+  else if(act==="stocksheetaddrows"){
+    stockSheetSyncDom();
+    var _d=stockSheetDraft(S.sellStockFor), _w=3;
+    _d.forEach(function(r){ _w=Math.max(_w,(r||[]).length); });
+    for(var _i=0;_i<10;_i++){ var _r=[]; for(var _c=0;_c<_w;_c++) _r.push(""); _d.push(_r); }
+    render();
+  }
+  else if(act==="stocksheetclear"){
+    if(!confirm("পেস্ট/লেখা সারিগুলো খালি করবেন? সেভ করা স্টক মুছবে না।")) return;
+    S.stockSheetRows=null; stockSheetDraft(S.sellStockFor); render();
+  }
+  else if(act==="stocksheetsave"){
+    stockSheetSyncDom();
+    var _pieces=stockSheetDraftPieces();
+    if(!_pieces.length){ toast("আগে শিটে পেস্ট/লিখুন ভাই — A ঘরে প্রতি সারিতে এক পিস"); return; }
+    var _seen={}, _uniq=[], _dup=0;
+    (S.sellStockPieces||[]).forEach(function(pc){ _seen[String(pc.text||"")]=1; });
+    _pieces.forEach(function(t){ if(_seen[t]){ _dup++; } else { _seen[t]=1; _uniq.push(t); } });
+    if(!_uniq.length){ toast("⚠️ এই পিসগুলো আগেই স্টকে আছে ভাই — ডাবল যোগ করা হয়নি"); return; }
+    if(!confirm(_uniq.length+" পিস স্টকে সেভ করবেন?"+(_dup?"\n("+_dup+" পিস আগেই স্টকে ছিল, বাদ যাবে)":""))) return;
+    toast("⏳ স্টক সেভ হচ্ছে...");
+    encryptPieces(_uniq).then(function(enc){ return addSellStock(v,enc); }).then(function(n){
+      S.stockSheetRows=null; stockSheetDraft(v); S.sellStockPieces=null; S.stockSheetOpen=true;
+      reloadAll("✅ "+_uniq.length+" পিস স্টক শিটে সেভ হয়েছে, বাকি এখন "+n+" পিস"+(_dup?" • ডাবল "+_dup+" পিস বাদ":""));
+      setTimeout(loadSellStockPieces,600);
+    }).catch(function(e){ toast("স্টক সেভ হয়নি: "+e.message); });
+  }
+  else if(act==="addstocklink"){
+    var linkEl=document.getElementById("stock-sheet-link"), lmsg=document.getElementById("stock-link-msg");
+    var csvUrl=googleSheetCsvUrl(linkEl?linkEl.value:"");
+    if(!csvUrl){ toast("সঠিক গুগল শিট লিংক দিন"); return; }
+    if(lmsg) lmsg.textContent="⏳ গুগল শিট পড়া হচ্ছে...";
+    fetch(csvUrl).then(function(r){ if(!r.ok) throw new Error("শিট পাওয়া যায়নি ("+r.status+") — শিট পাবলিক করা আছে তো?"); return r.text(); })
+    .then(function(t){
+      if(/^\s*</.test(t)) throw new Error("শিটটা পাবলিক না। Share → Anyone with the link করে আবার চেষ্টা করুন।");
+      return addStockPiecesFlow(parseStockText(t,true),lmsg,linkEl?linkEl.value.trim():"");
+    }).catch(function(e){ if(lmsg) lmsg.textContent="⚠️ "+e.message; toast(e.message); });
+  }
+  else if(act==="addstockmanual"){
+    var pieces=parseStockText(document.getElementById("stock-manual").value,false);
+    if(!pieces.length){ toast("স্টক লিখুন — প্রতি লাইনে এক পিস"); return; }
+    toast("⏳ স্টক যোগ হচ্ছে...");
+    encryptPieces(pieces).then(function(enc){ return addSellStock(v,enc); }).then(function(n){
+      S.sellStockPieces=null; reloadAll("✅ "+pieces.length+" পিস স্টক যোগ হয়েছে, শিটে এখন আসল পিস "+n+"টা");
+      setTimeout(loadSellStockPieces,600);
+    }).catch(function(e){ toast("স্টক যোগ হয়নি: "+e.message); });
+  }
+else if(act==="adjchip"){
+    var cp=String(v).split(":"), cel=document.getElementById(cp[0]);
+    if(cel){ cel.value=cp[1]; cel.focus(); }
+  }
+  else if(act==="adjmanual"){
+    var mp=String(v).split(":"), msign=Number(mp[1])<0?-1:1;
+    var mamt=parseInt((document.getElementById("adj-manual-amt")||{}).value,10);
+    if(!mamt||mamt<1){ toast("কত পিস বাড়াবেন/কমাবেন, সংখ্যাটা লিখুন ভাই"); return; }
+    if(msign<0&&!confirm("ম্যানুয়াল স্টক থেকে "+mamt+" পিস কমাবেন?")) return;
+    toast("⏳ সেভ হচ্ছে...");
+    adjustManualStock(mp[0],msign*mamt).then(function(nv){
+      reloadAll("✅ ম্যানুয়াল স্টক এখন "+nv+" পিস"); setTimeout(loadSellStockPieces,600);
+    }).catch(function(e){ toast("হয়নি: "+e.message); });
+  }
+  else if(act==="adjsheetminus"){
+    var samt=parseInt((document.getElementById("adj-sheet-amt")||{}).value,10);
+    if(!samt||samt<1){ toast("কত পিস কমাবেন, সংখ্যাটা লিখুন ভাই"); return; }
+    var spr=S.sellProducts.filter(function(x){return x.id===v;})[0];
+    var savail=spr?sellSheetStock(spr):0;
+    if(savail<=0){ toast("শিট স্টক খালি ভাই"); return; }
+    if(samt>savail){ toast("শিট স্টকে আছে মাত্র "+savail+" পিস"); return; }
+    if(!confirm(samt+" পিস শিট স্টক থেকে কমাবেন?\nআইডিগুলো শিট ফাইলে ডাউনলোড হবে, স্টক থেকে স্থায়ীভাবে মুছে যাবে।")) return;
+    stockRemoveFlow(v,{qty:samt});
+  }
+  else if(act==="adjsheetplus"){
+    var fel=document.getElementById("stock-file");
+    if(fel){ fel.scrollIntoView({behavior:"smooth",block:"center"}); }
+    toast("👇 শিট ফাইল / পাবলিক লিংক / হাতে লিখে স্টক যোগ করুন ভাই");
+  }
+  else if(act==="adjplan"){
+    var pp=String(v).split(":"), psign=Number(pp[2])<0?-1:1;
+    var pamt=parseInt((document.getElementById("adj-plan-amt-"+pp[1])||{}).value,10);
+    if(!pamt||pamt<1){ toast("কত পিস বাড়াবেন/কমাবেন, সংখ্যাটা লিখুন ভাই"); return; }
+    if(psign<0&&!confirm("এই প্ল্যানের স্টক থেকে "+pamt+" পিস কমাবেন?")) return;
+    toast("⏳ সেভ হচ্ছে...");
+    adjustPlanStockForce(pp[0],pp[1],psign*pamt).then(function(nv){
+      reloadAll("✅ প্ল্যানের স্টক এখন "+nv+" পিস"); setTimeout(loadSellStockPieces,600);
+    }).catch(function(e){ toast("হয়নি: "+e.message); });
+  }
+  else if(act==="removestockqty"){
+    var rq=parseInt((document.getElementById("stock-remove-qty")||{}).value,10);
+    if(!rq||rq<1){ toast("কত পিস আউট করবেন, সংখ্যাটা লিখুন ভাই"); return; }
+    var prq=S.sellProducts.filter(function(x){return x.id===v;})[0];
+    var avail=prq?sellSheetStock(prq):0;
+    if(avail<=0){ toast("শিট স্টক খালি ভাই — আউট করার পিস নেই"); return; }
+    if(rq>avail){ toast("শিট স্টকে আছে মাত্র "+avail+" পিস"); return; }
+    if(!confirm(rq+" পিস স্টক থেকে আউট করবেন?\nআইডিগুলো শিট ফাইলে ডাউনলোড হবে, আর স্টক থেকে স্থায়ীভাবে মুছে যাবে — কাস্টমারের কাছে যাবে না।")) return;
+    stockRemoveFlow(v,{qty:rq});
+  }
+  else if(act==="removestockselected"){
+    var encs=[];
+    Array.prototype.forEach.call(document.querySelectorAll(".stockpick:checked"),function(cb){
+      var pc=(S.sellStockPieces||[])[parseInt(cb.value,10)];
+      if(pc&&pc.enc) encs.push(pc.enc);
+    });
+    if(!encs.length){ toast("আগে নিচের লিস্টে পিসের পাশে টিক দিন ভাই"); return; }
+    if(!confirm(encs.length+" পিস (টিক দেওয়া) স্টক থেকে আউট করবেন?\nশিট ফাইলে ডাউনলোড হবে, স্টক থেকে স্থায়ীভাবে মুছে যাবে।")) return;
+    stockRemoveFlow(v,{encs:encs});
+  }
+  else if(act==="removestocksearch"){
+    var q=String((document.getElementById("stock-search")||{}).value||"").trim().toLowerCase();
+    if(!q){ toast("আগে নিচে সার্চ বক্সে আইডি লিখে খুঁজুন ভাই"); return; }
+    var sencs=(S.sellStockPieces||[]).filter(function(pc){
+      return String(pc.text).toLowerCase().indexOf(q)>=0; }).map(function(pc){return pc.enc;}).filter(Boolean);
+    if(!sencs.length){ toast("সার্চে কোনো পিস পাওয়া যায়নি"); return; }
+    if(!confirm("সার্চে পাওয়া "+sencs.length+" পিস স্টক থেকে আউট করবেন?\nশিট ফাইলে ডাউনলোড হবে, স্টক থেকে স্থায়ীভাবে মুছে যাবে।")) return;
+    stockRemoveFlow(v,{encs:sencs});
+  }
+  else if(act==="redownloadremoved"){
+    if(S.lastRemovedStock&&S.lastRemovedStock.texts.length)
+      downloadRemovedStock(S.lastRemovedStock.title,S.lastRemovedStock.texts);
+  }
+  else if(act==="delstockpiece"){
+    var sp=String(v).split(":"), chunkId=sp[0], idx=parseInt(sp[1],10);
+    if(!confirm("এই পিসটা স্টক থেকে মুছবেন?")) return;
+    fsGet(C.sellstock,chunkId).then(function(ch){
+      if(!ch||!ch.pieces||idx>=ch.pieces.length) throw new Error("পিসটা পাওয়া যায়নি, রিফ্রেশ করুন");
+      var pcs=ch.pieces.slice(); pcs.splice(idx,1);
+      var step=pcs.length?fsPut(C.sellstock,chunkId,{pieces:pcs},["pieces"],ch._ut):fsDelete(C.sellstock,chunkId);
+      return step.then(function(){ return recountSellStock(S.sellStockFor); });
+    }).then(function(){ S.sellStockPieces=null; reloadAll("🗑 পিস মুছে ফেলা হয়েছে"); setTimeout(loadSellStockPieces,600); })
+      .catch(function(e){ toast("মোছা যায়নি: "+e.message); });
+  }
+  else if(act==="clearstock"){
+    if(!confirm("⚠️ এই প্রোডাক্টের সব শিট স্টক আউট করবেন? আইডিগুলো শিট ফাইলে ডাউনলোড হবে, স্টক খালি হয়ে যাবে।")) return;
+    if(!confirm("একদম নিশ্চিত তো ভাই? সব পিস স্টক থেকে বের হয়ে যাবে, কাস্টমারের কাছে যাবে না।")) return;
+    stockRemoveFlow(v,{all:true});
+  }
+  else if(act==="refreshapp"){ el.classList.add("spinning"); toast("🔄 রিফ্রেশ হচ্ছে..."); setTimeout(function(){ location.reload(); },250); }
+  else if(act==="depvideo"){
+    var _st=S.settings||{}, _url=String(_st.depositVideoUrl||"").trim(), _file=String(_st.depositVideoFile||"").trim();
+    captureDepForm();
+    var _ve=document.getElementById("dep-video-el");
+    if(_ve&&_ve.tagName==="VIDEO"){ if(_ve.paused||_ve.ended) _ve.play().catch(function(){}); else _ve.pause(); }
+    else if(_file&&_file.indexOf("data:")!==0&&!S.depVideoBlobUrl){
+      toast("⏳ ভিডিও লোড হচ্ছে..."); S.depVideoLoadFail=false; loadDepVideoFile(true);
+    }else if(depVideoYtId(_url)){ S.depVideoOn=true; render(); }
+    else if(_url){ window.open(/^https?:\/\//i.test(_url)?_url:("https://"+_url),"_blank"); }
+  }
+  else if(act==="depvideoreopen"){ captureDepForm(); S.depVideoClosed=false; render(); }
+  else if(act==="depvideoclose"){ exitDepVideoFs(); captureDepForm();
+    var _vc=document.getElementById("dep-video-el"); if(_vc&&_vc.pause) _vc.pause();
+    S.depVideoOn=false; S.depVideoClosed=true; render(); }
+  else if(act==="depvideofsexit"){ exitDepVideoFs(); }
+  else if(act==="depvideofs"){
+    var ve3=document.getElementById("dep-video-el");
+    var _st3=S.settings||{}, _url3=String(_st3.depositVideoUrl||"").trim();
+    if(ve3){ enterDepVideoFs(); }
+    else if(depVideoYtId(_url3)&&!S.depVideoOn){ captureDepForm(); S.depVideoOn=true; render(); enterDepVideoFs(); }
+    else{ S.depVideoLoadFail=false; toast("⏳ ভিডিও লোড হচ্ছে...");
+      loadDepVideoFile(true).then(function(){ enterDepVideoFs(); }); }
+  }
+  else if(act==="downloadremaining"){ downloadRemainingStock(v); }
+  else if(act==="savesettings"){ saveSettings(); }
+});
+function fallbackCopy(text){
+  var ta=document.createElement("textarea"); ta.value=text; document.body.appendChild(ta);
+  ta.select(); try{document.execCommand("copy");}catch(e){} ta.remove();
+}
+function bindProductInputs(){
+  var img=document.getElementById("pr-image");
+  if(img) img.addEventListener("change",function(){
+    if(img.files[0]) compressImage(img.files[0],800,0.75).then(function(d){ S.tmpImage=d; toast("ছবি তৈরি, সেভ করুন"); });
+  });
+}
+function decideDeposit(id,approve){
+  var d=S.deposits.filter(function(x){return x.id===id;})[0];
+  if(!d||d.status!=="pending"){ toast("এই রিকোয়েস্টের সিদ্ধান্ত আগেই হয়েছে"); return; }
+  var credit=Number(d.amount);
+  if(approve){
+    var inp=document.getElementById("dep-amt-"+id);
+    if(inp){ credit=parseDepAmount(inp.value); }
+    if(!credit||isNaN(credit)||credit<=0){ toast("কত টাকা যোগ হবে, ঠিক সংখ্যাটা বসান ভাই"); return; }
+  }
+  if(!confirm(approve
+      ? ("অ্যাপ্রুভ করবেন? ব্যালেন্সে যোগ হবে "+taka(credit)+" — "+(d.userName||"")+
+         (credit!==Number(d.amount)?" (জমা দিয়েছিল "+taka(d.amount)+")":""))
+      : ("রিজেক্ট করবেন? "+taka(d.amount)+" — "+(d.userName||"")))) return;
+  var patch={status:approve?"approved":"rejected",decidedAt:new Date().toISOString(),auto:false};
+  if(approve) patch.approvedAmount=credit;
+  /* claim-first CAS: only one decision can win, credit can never double */
+  fsGet(C.deposits,id).then(function(fresh){
+    if(!fresh||fresh.status!=="pending") throw new Error("এই রিকোয়েস্টের সিদ্ধান্ত আগেই হয়েছে");
+    return fsPut(C.deposits,id,patch,Object.keys(patch),fresh._ut).then(function(){
+      if(!approve) return null;
+      return changeBalance(fresh.uid,credit,true,"deposit-approve",id)
+        .catch(function(e){
+          return fsPut(C.deposits,id,{status:"pending"},["status"]).then(function(){ throw e; });
+        });
+    });
+  }).then(function(){ reloadAll(approve?("✅ অ্যাপ্রুভ হয়েছে, ব্যালেন্সে "+taka(credit)+" যোগ হয়েছে"):"❌ রিজেক্ট হয়েছে"); })
+    .catch(function(e){ toast("হয়নি: "+e.message); });
+}
+function saveProduct(){
+  var title=document.getElementById("pr-title").value.trim();
+  var priceFile=parseFloat(document.getElementById("pr-pricefile").value);
+  var priceHost=parseFloat(document.getElementById("pr-pricehost").value)||0;
+  var plans=collectPlans("pr");
+  if(plans===null){ toast("প্ল্যানের নাম আর দাম বসান (স্টক বসালে সংখ্যা হতে হবে), না হলে ওই প্ল্যানটা মুছে দিন"); return; }
+  if(!title){ toast("টাইটেল লিখুন"); return; }
+  if((!priceFile||priceFile<=0)&&plans.length) priceFile=Math.min.apply(null,plans.map(function(x){return x.price;}));
+  if(!priceFile||priceFile<=0){ toast("কোডিং ফাইলের দাম বসান"); return; }
+  var id=S.editId||uid2("prod");
+  var old=S.products.filter(function(x){return x.id===id;})[0]||{};
+  var fileInput=document.getElementById("pr-file");
+  var file=fileInput&&fileInput.files[0];
+  if(!file&&!old.hasFile){ toast("কোডিং ফাইলটা আপলোড করুন"); return; }
+  if(file&&file.size>MAX_FILE_BYTES){ toast("ফাইলটা ১০MB-এর বেশি বড়, এত বড় ফাইল আপলোড হবে না"); return; }
+  toast("⏳ সেভ হচ্ছে...");
+  var prod={ title:title, categoryId:document.getElementById("pr-cat").value,
+    type:document.getElementById("pr-type").value,
+    desc:document.getElementById("pr-desc").value.trim(),
+    image:S.tmpImage||old.image||"", priceFile:priceFile, priceHost:priceHost, plans:plans, buyerFields:collectBuyerFields("pr"),
+    active:document.getElementById("pr-active").checked,
+    hasFile:!!(file||old.hasFile), fileName:file?file.name:(old.fileName||""),
+    sort:old.sort||(S.products.length+1) };
+  var step=file?uploadFileChunked(id,file):Promise.resolve();
+  step.then(function(){ return fsPut(C.products,id,prod,Object.keys(prod)); })
+    .then(function(){ S.adminPage="products"; S.tmpImage=""; reloadAll("✅ প্রোডাক্ট সেভ হয়েছে"); })
+    .catch(function(e){ toast("সেভ হয়নি: "+errText(e)); });
+}
+function savePayment(id){
+  var num=document.getElementById("pay-num-"+id).value.trim();
+  var state=document.getElementById("pay-state-"+id).value;
+  var closed=document.getElementById("pay-closed-"+id).value.trim();
+  var logoInput=document.getElementById("pay-logo-"+id);
+  var old=S.payments.filter(function(x){return x.id===id;})[0]||{};
+  var step=(logoInput&&logoInput.files[0])?compressImage(logoInput.files[0],300,0.8):Promise.resolve(old.logo||"");
+  step.then(function(logo){
+    return fsPut(C.payments,id,{number:num,enabled:state==="on",payState:state,closedText:closed,logo:logo},
+      ["number","enabled","payState","closedText","logo"]);
+  }).then(function(){ reloadAll("✅ সেভ হয়েছে"); }).catch(function(e){ toast("সেভ হয়নি: "+errText(e)); });
+}
+function saveSettings(){
+  var logoInput=document.getElementById("set-logo");
+
+  var vidUrlEl=document.getElementById("set-depvideo-url");
+  var vidFileEl=document.getElementById("set-depvideo-file");
+  var vidRemove=document.getElementById("set-depvideo-remove");
+  var vidFile=(vidFileEl&&vidFileEl.files[0])||null;
+  if(vidFile&&vidFile.size>MAX_FILE_BYTES){ toast("🎬 ভিডিও ফাইলটা 10MB-এর বেশি বড় ভাই — ছোট ভিডিও দিন, অথবা ভিডিওর লিংক দিন"); return; }
+  if(vidFile&&!vidFile.size){ toast("🎬 ভিডিও ফাইলটা খালি ভাই — অন্য ভিডিও দিন, অথবা ভিডিওর লিংক দিন"); return; }
+  var oldCovers=Array.isArray(S.settings.covers)?S.settings.covers.slice():[];
+  var oldCoverRefs=Array.isArray(S.settings.coverRefs)?S.settings.coverRefs.slice():[];
+  if(!oldCovers.length&&S.settings.noticeCover) oldCovers=[S.settings.noticeCover];
+  var slotFiles=[], slotRemove=[];
+  for(var _si=0;_si<5;_si++){
+    var _inp=document.getElementById("set-cover-slot-"+_si);
+    var _rm=document.getElementById("set-cover-remove-"+_si);
+    slotFiles.push((_inp&&_inp.files[0])||null);
+    slotRemove.push(!!(_rm&&_rm.checked));
+  }
+  if(vidFile) toast("🎬 ভিডিও আপলোড হচ্ছে ভাই, একটু অপেক্ষা করুন... পেজ বন্ধ করবেন না");
+  var failedFiles=[];
+  function soft(p,label){ return p.catch(function(e){ failedFiles.push(label); return null; }); }
+  var step=Promise.all([
+    (logoInput&&logoInput.files[0])?soft(compressImage(logoInput.files[0],400,0.8),"লোগো ছবি"):Promise.resolve(null),
+    Promise.all(slotFiles.map(function(f,i){ return f?soft(compressImage(f,1024,0.78),"কভার ফটো "+(i+1)):Promise.resolve(null); })),
+    vidFile?soft(uploadFileChunked("deposit-video",vidFile,function(done,total){
+              if(done===total||done%5===0) toast("🎬 ভিডিও আপলোড হচ্ছে... "+Math.round(done*100/total)+"% — অপেক্ষা করুন ভাই");
+            }).then(function(){ return "deposit-video"; }),"ডিপোজিট ভিডিও")
+           :Promise.resolve(null)]);
+  step.then(function(parts){
+    var logo=parts[0], slotNew=parts[1], uploadedVid=parts[2];
+    var coverRefs=["","","","",""], mediaJobs=[];
+    for(var _sj=0;_sj<5;_sj++){
+      (function(sj){
+        if(slotNew[sj]) mediaJobs.push(putDataUrlChunked("settings-cover-"+sj,slotNew[sj]).then(function(r){ coverRefs[sj]=r; }));
+        else if(!slotRemove[sj]&&oldCoverRefs[sj]) coverRefs[sj]=oldCoverRefs[sj];
+        else if(!slotRemove[sj]&&oldCovers[sj]) mediaJobs.push(putDataUrlChunked("settings-cover-"+sj,oldCovers[sj]).then(function(r){ coverRefs[sj]=r; }));
+      })(_sj);
+    }
+    var logoRef=S.settings.logoRef||"";
+    if(logo) mediaJobs.push(putDataUrlChunked("settings-logo",logo).then(function(r){ logoRef=r; }));
+    else if(!logoRef&&S.settings.logo) mediaJobs.push(putDataUrlChunked("settings-logo",S.settings.logo).then(function(r){ logoRef=r; }));
+    var coverTrimmed=false;
+    var noticeCover=""; /* কভার এখন covers তালিকাতেই থাকে, দ্বিগুণ সেভ নয় */
+    var depositVideoFile=S.settings.depositVideoFile||"";
+    var depositVideoFileName=S.settings.depositVideoFileName||"";
+    if(vidRemove&&vidRemove.checked){ depositVideoFile=""; depositVideoFileName=""; }
+    if(uploadedVid){ depositVideoFile=uploadedVid; depositVideoFileName=vidFile.name||""; }
+    return Promise.all(mediaJobs.map(function(j){return j.catch(function(){failedFiles.push("ছবি আপলোড");});})).then(function(){
+    var obj={ appName:document.getElementById("set-name").value.trim()||DEFAULT_SETTINGS.appName,
+      title:document.getElementById("set-title").value.trim(), logo:"", logoRef:logoRef,
+      notice:document.getElementById("set-notice").value.trim(),
+      noticeOn:document.getElementById("set-notice-on").checked,
+      noticeCover:noticeCover, covers:[], coverRefs:coverRefs,
+      depositVideoUrl:vidUrlEl?vidUrlEl.value.trim():"",
+      depositVideoFile:depositVideoFile, depositVideoFileName:depositVideoFileName,
+      depositOn:document.getElementById("set-deposit-on").checked,
+      welcomeText:document.getElementById("set-welcome").value.trim(),
+      supportLink:normTgLink(document.getElementById("set-support").value),
+      supportText:document.getElementById("set-support-text").value.trim(),
+      minDeposit:(function(){var v=parseFloat(document.getElementById("set-mindep").value);return isNaN(v)?50:Math.max(0,v);})(),
+      autoDeposit:!!S.settings.autoDeposit,
+      autoRejectMinutes:Math.max(0,Number(document.getElementById("set-autoreject").value||0)),
+      channelLink:normTgLink(document.getElementById("set-channel").value),
+      adsEnabled:false, entryAd:false };
+    function putSettings(tries){
+      return fsPut(C.settings,"main",obj,Object.keys(obj)).then(function(){
+        return fsGet(C.settings,"main");
+      }).then(function(saved){
+        var ok=saved&&JSON.stringify(saved.coverRefs||[])===JSON.stringify(coverRefs)&&(saved.logoRef||"")===logoRef&&
+          (saved.depositVideoFile||"")===depositVideoFile&&
+          (saved.depositVideoUrl||"")===obj.depositVideoUrl&&saved.appName===obj.appName;
+        if(!ok) throw new Error("সেভ যাচাই হয়নি");
+        return coverTrimmed;
+      }).catch(function(e){
+        if(tries>1) return new Promise(function(r){setTimeout(r,900);}).then(function(){return putSettings(tries-1);});
+        throw new Error("সেটিংস সেভ হয়নি ভাই — ইন্টারনেট চেক করে আবার 💾 সেভ করুন চাপুন ("+errText(e)+")");
+      });
+    }
+    toast("💾 সেভ হচ্ছে ভাই, একটু অপেক্ষা করুন...");
+    return putSettings(3);
+    });
+  }).then(function(coverTrimmed){
+    reloadAll(failedFiles.length?("✅ বাকি সেটিংস সেভ হয়েছে ভাই, কিন্তু "+failedFiles.join(", ")+" সেভ হয়নি — ওই ফাইলটা আবার বাছাই করে সেভ করুন"):(coverTrimmed?"✅ সেটিংস সেভ হয়েছে (কভার সর্বোচ্চ ৫টা, তাই প্রথম ৫টাই রাখা হয়েছে)":"✅ সেটিংস সেভ হয়েছে"));
+  }).catch(function(e){ toast("সেভ হয়নি: "+errText(e)); });
+}
+
+/* ---------- init ---------- */
+function init(){
+  loadAll().then(function(){
+    if(IS_ADMIN){
+      return fsGet(C.settings,"watcher").then(function(w){
+        S.watcher=w?{alive:(Date.now()-new Date(w.lastBeat).getTime())<180000,lastBeat:w.lastBeat}:null;
+        return fsGet(C.settings,"backupStatus");
+      }).then(function(bs){
+        S.backupStatus=bs; publishCatalog(); render();
+        setInterval(pollPendingHistory,5000); setInterval(refreshSellStockFresh,10000);
+      });
+    }
+    var dataReady=ensureMe().then(function(){ return mergeGuestIntoTg(myIdentity()); }).then(function(){ return refreshMe(); }).then(loadMine);
+    return dataReady.then(function(){
+      if(S.me&&S.me.banned){ document.getElementById("app").innerHTML=
+        '<div class="empty" style="padding-top:90px">🚫 আপনার অ্যাকাউন্ট বন্ধ করা হয়েছে।<br>সাপোর্টে যোগাযোগ করুন।</div>'; return; }
+      render();
+      setInterval(function(){ refreshMe().then(function(){ if(S.page==="home"||S.page==="profile") render(); }); },120000);
+      setInterval(pollPendingHistory,5000); setInterval(refreshSellStockFresh,10000);
+    });
+  }).catch(function(e){
+    OFFLINE=true;
+    if(restoreCache()){ render(); renderNav(); }
+    else document.getElementById("app").innerHTML='<div class="empty" style="padding-top:80px">⚠️ সার্ভারের আজকের ফ্রি লিমিট শেষ। আজ দুপুর ২টার পর আবার খুলুন ভাই, আপনার টাকা/হিস্ট্রি কিছুই মোছেনি।</div>';
+  });
+}
+/* Telegram identity ensureMe()-এর আগে পেতে __tgReady-এর জন্য অপেক্ষা (সর্বোচ্চ ৩ সেকেন্ড, তারপর guest fallback) */
+(window.__tgReady||Promise.resolve()).then(function(){ init(); });
