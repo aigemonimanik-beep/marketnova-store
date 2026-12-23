@@ -13,16 +13,16 @@ window.__tgReady=new Promise(function(resolve){
   var sc=document.createElement('script');
   sc.src='https://telegram.org/js/telegram-web-app.js';
   sc.async=true;
-  sc.onload=fin; sc.onerror=fin;
+  sc.onload=function(){ try{ var tg=window.Telegram&&window.Telegram.WebApp; if(tg){tg.ready();tg.expand();} }catch(e){} fin(); }; sc.onerror=fin;
   setTimeout(fin,3000);
   document.head.appendChild(sc);
 });
 </script>
 <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <noscript><link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
-<link rel="preload" as="script" href="app.js?v=20261223e">
-<link rel="stylesheet" href="app.css?v=20261223e" media="print" onload="this.media='all'">
-<noscript><link rel="stylesheet" href="app.css?v=20261223e"></noscript>
+<link rel="preload" as="script" href="app.js?v=20261223f">
+<link rel="stylesheet" href="app.css?v=20261223f" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="app.css?v=20261223f"></noscript>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{margin:0;font-family:'Hind Siliguri',system-ui,sans-serif;background:linear-gradient(160deg,#14102e 0%,#1d1445 45%,#0e1a3a 100%);color:#f4f1ff;min-height:100vh}
@@ -65,6 +65,6 @@ body{margin:0;font-family:'Hind Siliguri',system-ui,sans-serif;background:linear
 <div id="nav"></div>
 <div id="modal"></div>
 <div id="toast"></div>
-<script src="app.js?v=20261223e" defer></script>
+<script src="app.js?v=20261223f" defer></script>
 </body>
 </html>

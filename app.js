@@ -455,7 +455,7 @@ function ensureMe(){
     if(!_ls||Date.now()-_ls>21600000) patch.lastSeen=new Date().toISOString();
     if(idn.name&&idn.name!==u.name) patch.name=idn.name;
     if(idn.username&&idn.username!==u.username) patch.username=idn.username;
-    if(idn.photo&&idn.photo!==u.photo) patch.photo=idn.photo;
+    if(idn.photo&&idn.photo!==u.photo&&String(u.photo||"").indexOf("data:")!==0) patch.photo=idn.photo;
     if(idn.tgId&&idn.tgId!==u.tgId) patch.tgId=idn.tgId;
     Object.assign(S.me,patch);
     if(!Object.keys(patch).length) return Promise.resolve();
@@ -479,6 +479,8 @@ function saveCache(){ try{
     orders:IS_ADMIN?(S.orders||[]).map(slimRow):[],
     at:new Date().toISOString()};
   localStorage.setItem("devstore_cache",JSON.stringify(c));
+  try{ if(S.me&&S.me.id&&S.me.photo&&S.me.photo.length<150000)
+    localStorage.setItem("devstore_my_photo",JSON.stringify({id:S.me.id,photo:S.me.photo})); }catch(e2){}
 }catch(e){} }
 function restoreCache(){ try{
   var c=null; try{c=JSON.parse(localStorage.getItem("devstore_cache")||"null");}catch(e){}
@@ -487,7 +489,17 @@ function restoreCache(){ try{
   S.cats=src.cats||[]; S.products=src.products||[]; S.payments=src.payments||[];
   S.sellCats=src.sellCats||[]; S.sellProducts=src.sellProducts||[];
   if(c&&c.me) S.me=c.me;
-  if(!S.me){ var idn=myIdentity(); S.me={id:idn.id,name:idn.name||"",username:idn.username||"",tgId:idn.tgId||"",photo:idn.photo||"",balance:0}; }
+  var _idn=myIdentity();
+  if(!S.me||S.me.id!==_idn.id){
+    S.me={id:_idn.id,name:_idn.name||"",username:_idn.username||"",tgId:_idn.tgId||"",photo:_idn.photo||"",balance:0};
+  }else{
+    if(_idn.name) S.me.name=_idn.name;
+    if(_idn.username) S.me.username=_idn.username;
+    if(_idn.tgId) S.me.tgId=_idn.tgId;
+    if(_idn.photo&&String(S.me.photo||"").indexOf("data:")!==0) S.me.photo=_idn.photo;
+  }
+  try{ var _mp=JSON.parse(localStorage.getItem("devstore_my_photo")||"null");
+    if(_mp&&_mp.id===S.me.id&&_mp.photo) S.me.photo=_mp.photo; }catch(e2){}
   S.myDeposits=(c&&c.myDeposits)||[]; S.myOrders=(c&&c.myOrders)||[];
   /* quota fallback must never look like data was deleted: show the last
      saved users/balances/history on the admin device, banner says stale */
@@ -516,7 +528,10 @@ function loadCatalog(){
     var jobs=[]; for(var i=0;i<meta.chunks;i++) jobs.push(fsGet(C.settings,"catalog__c"+i));
     return Promise.all(jobs).then(function(parts){
       var txt=parts.map(function(x){return (x&&x.part)||"";}).join("");
-      applyCatalog(JSON.parse(txt)); return hydrateSettingsMedia(S.settings);
+      applyCatalog(JSON.parse(txt));
+      hydrateSettingsMedia(S.settings).then(function(){ saveCache();
+        if(!IS_ADMIN&&S.page==="home"&&!document.querySelector(".modal")) render(); }).catch(function(){});
+      return null;
     });
   });
 }
@@ -591,7 +606,7 @@ function nameWithBadge(me){
 }
 function profChip(){
   var me=S.me||{}; if(IS_ADMIN||!me.id) return "";
-  var ava=me.photo?'<img src="'+esc(me.photo)+'">':'<span class="pava">'+esc(((me.name||"ই").trim()[0]||"ই"))+'</span>';
+  var ava=me.photo?'<img src="'+esc(me.photo)+'" onerror="this.style.display=\'none\'">':'<span class="pava">'+esc(((me.name||"ই").trim()[0]||"ই"))+'</span>';
   var meta="";
   if(me.tgId) meta+='<span class="chip">🆔 আইডি: '+esc(me.tgId)+"</span>";
   if(me.username) meta+='<span class="chip">@'+esc(me.username)+"</span>";
@@ -4791,6 +4806,29 @@ function saveSettings(){
 
 /* ---------- init ---------- */
 function init(){
+  if(!IS_ADMIN){
+    /* cache-first: আগের সেভ করা ক্যাটালগ+পরিচয় দিয়ে সঙ্গে সঙ্গে render,
+       তারপর background-এ fresh catalog/me/history এনে আবার render */
+    var _cached=false;
+    try{ _cached=!!localStorage.getItem("devstore_cache")&&restoreCache(); }catch(e){}
+    if(_cached){ try{ render(); renderNav(); }catch(e){} }
+    var _catP=loadAll().catch(function(e){ OFFLINE=true; return null; });
+    var _meP=ensureMe().then(function(){ return mergeGuestIntoTg(myIdentity()); })
+      .then(function(){ return refreshMe(); }).catch(function(){ return null; });
+    Promise.all([_catP,_meP]).then(function(){ return loadMine().catch(function(){}); }).then(function(){
+      if(S.me&&S.me.banned){ document.getElementById("app").innerHTML=
+        '<div class="empty" style="padding-top:90px">🚫 আপনার অ্যাকাউন্ট বন্ধ করা হয়েছে।<br>সাপোর্টে যোগাযোগ করুন।</div>'; return; }
+      saveCache(); render(); renderNav();
+      setInterval(function(){ refreshMe().then(function(){ if(S.page==="home"||S.page==="profile") render(); }); },120000);
+      setInterval(pollPendingHistory,5000); setInterval(refreshSellStockFresh,10000);
+    }).catch(function(e){
+      if(!_cached){ OFFLINE=true;
+        if(restoreCache()){ render(); renderNav(); }
+        else document.getElementById("app").innerHTML='<div class="empty" style="padding-top:80px">⚠️ সার্ভারের আজকের ফ্রি লিমিট শেষ। আজ দুপুর ২টার পর আবার খুলুন ভাই, আপনার টাকা/হিস্ট্রি কিছুই মোছেনি।</div>';
+      }
+    });
+    return;
+  }
   loadAll().then(function(){
     if(IS_ADMIN){
       return fsGet(C.settings,"watcher").then(function(w){
@@ -4816,4 +4854,4 @@ function init(){
   });
 }
 /* Telegram identity ensureMe()-এর আগে পেতে __tgReady-এর জন্য অপেক্ষা (সর্বোচ্চ ৩ সেকেন্ড, তারপর guest fallback) */
-(window.__tgReady||Promise.resolve()).then(function(){ init(); });
+init();
